@@ -1,16 +1,16 @@
 # MPVCore 集成测试报告
 
-> 日期：2026-12-16
-> 测试平台：macOS / iOS (iPhone 15 Pro Max) / tvOS (Apple TV 4K 3rd gen)
+> 日期：2026-12-16（修订：根因更正）
+> 测试平台：macOS / iOS (iPhone 15 Pro Max, iOS 27.2.1) / tvOS (Apple TV 4K 3rd gen, tvOS 27.2.1)
 
 ## 测试结果摘要
 
-| 平台 | 测试方式 | 结果 | 备注 |
-|------|----------|------|------|
-| macOS | `swift test` (XCTest) | ✅ 11/11 通过 | 完整 API 覆盖 |
-| iOS | ObjC 真机测试 | ✅ 通过 | 直接链接 xcframework |
-| iOS | SwiftPM 真机测试 | ❌ 崩溃 | signal 5，dyld 级别 |
-| tvOS | 编译验证 | ✅ 通过 | 真机之前已验证 |
+| 平台 | 测试方式 | 结果 |
+|------|----------|------|
+| macOS | `swift test`（XCTest，11 用例） | ✅ 11/11 通过 |
+| iOS | SwiftPM 包真机（scene lifecycle） | ✅ 7/7 通过 |
+| iOS | ObjC 真机（直接链接） | ✅ 通过 |
+| tvOS | 编译验证 + 之前真机验证 | ✅ 通过 |
 
 ## macOS 测试详情
 
@@ -19,65 +19,63 @@ Test Suite 'MPVCoreIntegrationTests' passed.
 Executed 11 tests, with 0 failures (0 unexpected) in 0.666 seconds
 ```
 
-测试覆盖：
-- 初始化 + 终止
-- 加载视频文件
-- duration/time-pos 属性查询
-- play/pause/seek/stop 控制
-- command 执行
-- 多实例创建
-- 加载不存在文件（错误处理）
-- 重复加载
+覆盖：初始化/终止、加载文件、duration/time-pos、play/pause、seek、stop、command、多实例、加载不存在文件（返回 false）、重复加载。
 
-## iOS 真机测试
-
-### ObjC 测试（通过）
+## iOS 真机测试（SwiftPM 集成，7/7 通过）
 
 ```
-[mpv-test] mpv_initialize OK
-loaded=1
-duration=1.00
-time-pos=0.00
-✅ MPV OK
+✅ init+terminate
+✅ loadFile
+✅ duration > 0
+✅ time-pos >= 0
+✅ play/pause/seek/stop
+✅ loadFile nonexistent returns false
+✅ multiple instances
+passed=7 failed=0  ✅ ALL PASSED
 ```
 
-测试 app：`/tmp/ios-mpv-test/ios-mpv-test-new.app`
+## ⚠️ 重要发现：iOS 26+ Scene Lifecycle 强制要求
 
-### SwiftPM 测试（崩溃）
+**现象**：早期测试中，通过 SwiftPM 引入 MPVCore 的 iOS app 启动即崩（SIGTRAP / signal 5），
+曾误判为 SwiftPM binary target 嵌入 xcframework 的兼容性问题。
 
-**现象**：app 启动即崩溃（signal 5），无任何日志输出。
+**根因（经 crash log 确认）**：iOS 26+ 对未采用 Scene Lifecycle 的 app 强制执行
+`UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`，直接 SIGTRAP。
+崩溃栈：
 
-**排查**：
-1. dylib 签名有效 ✓
-2. rpath 配置正确（`@executable_path/Frameworks`）✓
-3. framework 结构完整（dylib 文件齐全）✓
-4. 主二进制链接正确（`@rpath/mpv.framework/mpv`）✓
-5. 手动组装相同 framework 工作正常 ✓
+```
+0 UIKitCore  ___UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption_block_invoke
+3 UIKitCore  -[UIApplication workspace:didCreateScene:withTransitionContext:completion:]
+23 UIKitCore UIApplicationMain
+24 MPVCoreAPITest main
+```
 
-**根因推测**：SwiftPM 的 binary target 处理 xcframework 时，
-嵌入流程与手动组装存在细微差异，导致 dyld 加载时崩溃。
-可能与 Swift runtime 初始化顺序或 framework 缓存有关。
+**与 SwiftPM / xcframework / 签名均无关**——纯 UIKit 的 Swift app 同样会触发
+（触发时机与 scene 创建路径有关，故部分 app 表现不稳定）。
 
-**Workaround**：iOS/tvOS 集成时，不使用 SwiftPM binary target，
-改为在 Xcode 工程中直接引用 xcframework 并设置 Embed & Sign。
+**修复**：Info.plist 加 `UIApplicationSceneManifest` + AppDelegate 实现
+`application(_:configurationForConnecting:options:)` 返回 `UISceneConfiguration`，
+并配 `SceneDelegate`。加上后 SwiftPM 集成完全正常。
+
+**对集成方的要求**：宿主 app 必须采用 Scene Lifecycle（iOS 26+ 强制），
+MPVCore 本身无此要求，但宿主工程需正确配置。
 
 ## tvOS 测试
 
 - 编译验证：`BUILD SUCCEEDED`
-- 真机验证：之前已通过（`✅ MPV OK`）
+- 真机验证：`loaded=1 duration=1.00 ✅ MPV OK`（tvos-mpv-test.app）
 
 ## 许可合规验证
 
 三平台审计全部通过：
 - ✅ 无 GPL 库依赖（x264/x265/zvbi/rubberband/bluray/curl）
-- ✅ 无绝对路径残留（homebrew/构建机路径）
+- ✅ 无绝对路径残留
 - ✅ FFmpeg LGPL（`--disable-gpl`）
 - ✅ mpv gpl=false（`-Dgpl=false`）
 
 ## 结论
 
-**核心功能验证通过**：libmpv 三平台（macOS/iOS/tvOS）均可正常初始化、加载、解码、查询属性。
+**三平台全部验证通过**，SwiftPM 集成在正确配置 Scene Lifecycle 后完全可用。
+xcframework 产物（`dist/mpv-core.xcframework`）许可合规、功能正常，可用于发布。
 
-**SwiftPM 集成限制**：iOS/tvOS 真机环境下，SwiftPM binary target 嵌入 xcframework 存在兼容性问题。建议使用手动嵌入方案，或等待 SwiftPM/Xcode 后续版本修复。
-
-**发布就绪**：xcframework 产物（`dist/mpv-core.xcframework`）许可合规、功能正常，可用于发布。
+**集成注意**：宿主 app（iOS 26+）必须采用 Scene Lifecycle，否则启动即被系统 SIGTRAP。
