@@ -1,0 +1,28 @@
+name: MPVCoreAPITest
+options:
+  bundleIdPrefix: com.mpvcore
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  MPVCore:
+    path: /Users/wells/Documents/Code/mpv-core/swift/MPVCore
+targets:
+  MPVCoreAPITest:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: MPVCore
+        product: MPVCore
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: MPVCoreAPITest
+        CFBundleName: MPVCoreAPITest
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mpvcore.apitest
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: WGT9RLL4Y4
+        ENABLE_DEBUG_DYLIB: NO
