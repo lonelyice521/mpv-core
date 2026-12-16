@@ -1,0 +1,333 @@
+#!/bin/bash
+# mpv-core M3: xcframework 打包
+# 把 libmpv + 全依赖闭包打成单个 xcframework（三平台：macos-arm64 / ios-arm64 / tvos-arm64）
+# 每个 slice 是一个 .framework：主二进制=mpv（libmpv 改名），全依赖 dylib 内嵌进 framework，
+# 依赖归一为 @loader_path/<soname>，自包含、可被 Xcode 整体嵌入、符合 SwiftPM 标准 schema。
+# 用法: ./scripts/build-xcframework.sh [macos|ios|tvos|all]
+# 注意: macOS 系统 bash 3.2 无关联数组，用 case 函数代替
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+BUILD="$ROOT/build"
+OUT="$ROOT/dist/mpv-core.xcframework"
+
+log() { echo "[xcframework] $*"; }
+
+# ---------- 平台配置（bash 3.2 兼容：case 函数）----------
+prefix_of() { case "$1" in
+  macos) echo "$BUILD/prefix" ;;
+  ios)   echo "$BUILD/prefix-ios-arm64" ;;
+  tvos)  echo "$BUILD/prefix-tvos-arm64" ;;
+esac; }
+libmpv_of() { case "$1" in
+  macos) echo "$BUILD/mpv-lgpl/libmpv.2.dylib" ;;
+  ios)   echo "$BUILD/prefix-ios-arm64/lib/libmpv.2.dylib" ;;
+  tvos)  echo "$BUILD/prefix-tvos-arm64/lib/libmpv.2.dylib" ;;
+esac; }
+slice_of() { case "$1" in
+  macos) echo "macos-arm64" ;;
+  ios)   echo "ios-arm64" ;;
+  tvos)  echo "tvos-arm64" ;;
+esac; }
+
+# ---------- soname：dylib 自己的 install_name 的 basename ----------
+soname_of() {
+  otool -D "$1" 2>/dev/null | tail -1 | sed 's|@rpath/||; s|@loader_path/||' | awk -F/ '{print $NF}'
+}
+
+# ---------- 依赖闭包（递归 @rpath / 绝对路径实体 dylib；跳过 /opt/homebrew）----------
+closure() {
+  local root="$1" pfx="$2"
+  python3 - "$root" "$pfx" <<'PYEOF'
+import subprocess, os, re, sys
+root, pfx = sys.argv[1], sys.argv[2]
+def deps(d):
+    out = subprocess.run(['otool','-L',d], capture_output=True, text=True).stdout
+    r=set()
+    for l in out.splitlines()[1:]:
+        m=re.match(r'\s*(\S+)',l)
+        if m: r.add(m.group(1))
+    return r
+seen=set()
+def walk(p):
+    rp=os.path.realpath(p)
+    if rp in seen or not os.path.exists(rp): return
+    # 跳过 homebrew（X11/xcb 等，ffmpeg indev 用，我们不需要）
+    if rp.startswith('/opt/homebrew'): return
+    seen.add(rp)
+    for dep in deps(rp):
+        if dep.startswith('@rpath/'):
+            walk(os.path.join(pfx,'lib',dep[7:]))
+        elif dep.startswith('/') and 'dylib' in dep and os.path.exists(dep):
+            walk(dep)
+walk(root)
+for s in sorted(seen): print(s)
+PYEOF
+}
+
+# ---------- 单平台打包 ----------
+package_platform() {
+  local plat="$1"
+  local prefix; prefix=$(prefix_of "$plat")
+  local libmpv; libmpv=$(libmpv_of "$plat")
+  local slice; slice=$(slice_of "$plat")
+  # framework 名固定为 mpv（ld 要求二进制文件名 = framework 名 = mpv.framework/mpv）
+  local fw="$BUILD/xcframework-stage/$slice/mpv.framework"
+
+  log "=== $plat -> $slice/mpv.framework ==="
+  rm -rf "$BUILD/xcframework-stage/$slice"
+  # 扁平 framework：主二进制 mpv + 全依赖 dylib 都在 framework 根目录，
+  # @loader_path 即 framework 根，-framework mpv 直接找 mpv.framework/mpv
+  mkdir -p "$fw"
+
+  # 1. 收集闭包（含 libmpv 本体 + MoltenVK ICD）
+  local files=()
+  while IFS= read -r f; do files+=("$f"); done < <(closure "$libmpv" "$prefix")
+  for mvk in "$prefix"/lib/libMoltenVK.*.dylib; do
+    [ -e "$mvk" ] && files+=("$(python3 -c "import os;print(os.path.realpath('$mvk'))")")
+  done
+  # 去重（bash 3.2 无关联数组）
+  local real_files=()
+  for f in "${files[@]}"; do
+    local r; r=$(python3 -c "import os;print(os.path.realpath('$f'))")
+    if ! printf '%s\n' "${real_files[@]:-}" | grep -qxF "$r"; then
+      real_files+=("$r")
+    fi
+  done
+  log "$plat 闭包实体: ${#real_files[@]} 个"
+
+  # 2. 拷 dylib 进 framework 根目录（保留文件名 + soname symlink）
+  local vdir="$fw"
+  for f in "${real_files[@]}"; do
+    local base; base=$(basename "$f")
+    cp "$f" "$vdir/$base"
+    local sn; sn=$(soname_of "$f")
+    if [ -n "$sn" ] && [ "$sn" != "$base" ]; then
+      ln -sf "$base" "$vdir/$sn" 2>/dev/null || true
+    fi
+  done
+  ln -sf libvulkan.1.4.371.dylib "$vdir/libvulkan.dylib" 2>/dev/null || true
+  ln -sf libvulkan.1.4.371.dylib "$vdir/libvulkan.1.dylib" 2>/dev/null || true
+
+  # 3. 主二进制 = libmpv 改名 mpv，install_name 改 @rpath/<slice>.framework/mpv
+  #    （flat 布局：mpv 在 framework 根，与依赖同目录，@loader_path 互找）
+  #    install_name 用 @rpath/mpv.framework/mpv（framework 名=mpv，与二进制名一致）
+  local mpvbin="$fw/mpv"
+  cp "$libmpv" "$mpvbin"
+  install_name_tool -id "@rpath/mpv.framework/mpv" "$mpvbin"
+  # 自依赖（@rpath/libmpv.2.dylib）改指向自己
+  install_name_tool -change "@rpath/libmpv.2.dylib" "@rpath/mpv.framework/mpv" "$mpvbin" 2>/dev/null || true
+
+  # 4. 依赖归一：所有 dylib 依赖改成 @loader_path/<flat soname>（flat 布局：同目录互找）
+  #    homebrew 依赖直接删除（dyld 未定义符号惰性绑定）
+  #    映射表：对每个依赖名，找闭包内 basename 匹配的实体 dylib，取其 soname 文件名
+  #    处理版本化引用：@rpath/libavfilter.12.dylib -> libavfilter.dylib（去版本段匹配）
+  #    注：bash 3.2 无关联数组，用两个平行数组做映射
+  local -a dep_keys=() dep_vals=()
+  for f in "$vdir"/*.dylib; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    local bname; bname=$(basename "$f")
+    local dsn; dsn=$(soname_of "$f")
+    # 精确名 -> soname 文件名
+    dep_keys+=("$bname"); dep_vals+=("$dsn")
+    # 去版本规范名也映射（libavfilter.12.13.100.dylib 的规范名是 libavfilter.dylib）
+    # 取 soname 的文件名部分作为规范名
+    local core="${dsn%.dylib}"
+    local first="${core%%.*}"
+    # 若该 dylib 是规范名（无版本段），额外注册 first -> dsn
+    if [ "$bname" = "$first.dylib" ]; then
+      : # 已注册
+    fi
+  done
+  # 构建「去版本前缀 -> 规范 soname」映射：遍历所有 dylib，取其 soname 的 first 段
+  for f in "$vdir"/*.dylib; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    local dsn; dsn=$(soname_of "$f")
+    local core="${dsn%.dylib}"; local first="${core%%.*}"
+    # first.dylib 是规范名（如 libavfilter.dylib），注册其 first 段供版本化引用匹配
+    local already=0 k
+    for k in "${dep_keys[@]}"; do
+      [ "$k" = "$first.dylib" ] && { already=1; break; }
+    done
+    if [ "$already" -eq 0 ]; then
+      dep_keys+=("$first.dylib"); dep_vals+=("$dsn")
+    fi
+  done
+  for f in "$vdir"/*; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    local deps; deps=$(otool -L "$f" | tail -n +2 | awk '{print $1}')
+    for dep in $deps; do
+      case "$dep" in
+        /opt/homebrew/*)
+          install_name_tool -delete_dep "$dep" "$f" 2>/dev/null || true
+          ;;
+        @rpath/*|@loader_path/*)
+          local depbase; depbase=$(basename "$dep")
+          # 查映射表
+          local dsn="" i k
+          for i in "${!dep_keys[@]}"; do
+            if [ "${dep_keys[$i]}" = "$depbase" ]; then dsn="${dep_vals[$i]}"; break; fi
+          done
+          # 去版本再查：libavfilter.12.dylib -> 取 first 段 libavfilter -> libavfilter.dylib
+          if [ -z "$dsn" ]; then
+            local core="${depbase%.dylib}"; local first="${core%%.*}"
+            for i in "${!dep_keys[@]}"; do
+              if [ "${dep_keys[$i]}" = "$first.dylib" ]; then dsn="${dep_vals[$i]}"; break; fi
+            done
+          fi
+          if [ -n "$dsn" ] && [ "$dsn" != "$depbase" ]; then
+            install_name_tool -change "$dep" "@loader_path/$dsn" "$f" 2>/dev/null || true
+          fi
+          ;;
+        /System/*|/usr/lib/*) continue ;;
+        /*)
+          local depbase; depbase=$(basename "$dep")
+          if [ -e "$vdir/$depbase" ]; then
+            local dsn; dsn=$(soname_of "$vdir/$depbase")
+            install_name_tool -change "$dep" "@loader_path/$dsn" "$f" 2>/dev/null || true
+          fi
+          ;;
+      esac
+    done
+  done
+
+  # 5. 头文件
+  local mpv_headers=""
+  if [ -d "$prefix/include/mpv" ]; then
+    mpv_headers="$prefix/include/mpv"
+  elif [ -d "$ROOT/deps/mpv/include/mpv" ]; then
+    mpv_headers="$ROOT/deps/mpv/include/mpv"
+  fi
+  if [ -n "$mpv_headers" ]; then
+    mkdir -p "$fw/Headers"
+    cp -R "$mpv_headers" "$fw/Headers/"
+    log "$plat 头文件: $mpv_headers"
+  else
+    log "$plat 警告: 未找到 mpv 头文件"
+  fi
+
+  # 6. module map（SwiftPM/Clang 把 framework 暴露为可 import 的 module）
+  mkdir -p "$fw/Modules"
+  cat > "$fw/Modules/module.modulemap" <<'MODULEMAP'
+framework module mpv {
+  umbrella header "mpv/mpv.h"
+  export *
+  module * { export * }
+}
+MODULEMAP
+  # umbrella header：聚合所有 mpv 公共头
+  cat > "$fw/Headers/mpv/mpv.h" <<'UMBRELLA'
+/* mpv-core umbrella header */
+#include "client.h"
+#include "render.h"
+#include "render_gl.h"
+#include "stream_cb.h"
+UMBRELLA
+
+  # 7. framework Info.plist
+  cat > "$fw/Info.plist" <<FPLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>mpv</string>
+  <key>CFBundleIdentifier</key>
+	<string>com.mpv-core.mpv</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>mpv</string>
+	<key>CFBundlePackageType</key>
+	<string>FMWK</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+</dict>
+</plist>
+FPLIST
+
+  log "$plat 完成: $(ls "$vdir" | wc -l | tr -d ' ') 文件"
+}
+
+# ---------- 主流程 ----------
+main() {
+  local target="${1:-all}"
+  rm -rf "$BUILD/xcframework-stage"
+  mkdir -p "$BUILD/xcframework-stage"
+
+  if [ "$target" = "all" ] || [ "$target" = "macos" ]; then package_platform macos; fi
+  if [ "$target" = "all" ] || [ "$target" = "ios" ]; then package_platform ios; fi
+  if [ "$target" = "all" ] || [ "$target" = "tvos" ]; then package_platform tvos; fi
+
+  # 组装 xcframework：每个 slice 目录放 mpv.framework
+  log "=== 组装 xcframework ==="
+  rm -rf "$OUT"
+  mkdir -p "$OUT"
+  local stage="$BUILD/xcframework-stage"
+
+  local slices=()
+  for slice_dir in "$stage"/*/; do
+    [ -d "$slice_dir" ] || continue
+    slices+=("$(basename "$slice_dir")")
+  done
+
+  for slice in "${slices[@]}"; do
+    mkdir -p "$OUT/$slice"
+    cp -R "$stage/$slice/mpv.framework" "$OUT/$slice/"
+  done
+
+  # xcframework Info.plist（SwiftPM 标准 schema：BinaryPath/HeadersPath/LibraryPath）
+  local plist="$OUT/Info.plist"
+  cat > "$plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AvailableLibraries</key>
+	<array>
+PLIST
+  for slice in "${slices[@]}"; do
+    local plat arch
+    case "$slice" in
+      *-arm64) plat="${slice%-arm64}"; arch="arm64" ;;
+      *) plat="$slice"; arch="arm64" ;;
+    esac
+    cat >> "$plist" <<PLIST
+		<dict>
+			<key>BinaryPath</key>
+			<string>mpv.framework/mpv</string>
+			<key>LibraryIdentifier</key>
+			<string>$slice</string>
+			<key>LibraryPath</key>
+			<string>mpv.framework</string>
+			<key>SupportedArchitectures</key>
+			<array>
+				<string>$arch</string>
+			</array>
+			<key>SupportedPlatform</key>
+			<string>$plat</string>
+		</dict>
+PLIST
+  done
+  cat >> "$plist" <<'PLIST'
+	</array>
+	<key>CFBundlePackageType</key>
+	<string>XFWK</string>
+	<key>XCFrameworkFormatVersion</key>
+	<string>1.0</string>
+</dict>
+</plist>
+PLIST
+
+  log "xcframework 产出: $OUT"
+  ls "$OUT"
+}
+
+main "$@"

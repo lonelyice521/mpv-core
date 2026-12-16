@@ -1,0 +1,10 @@
+Target dependency graph (4 targets)
+Target 'AllExcludingTests' in project 'Aggregate'
+➜ Explicit dependency on target 'MPVCore-product' in project 'MPVCore'
+➜ Explicit dependency on target 'mpv-smoke-product' in project 'MPVCore'
+➜ Explicit dependency on target 'MPVCore' in project 'MPVCore'
+Target 'mpv-smoke-product' in project 'MPVCore'
+➜ Explicit dependency on target 'MPVCore' in project 'MPVCore'
+Target 'MPVCore-product' in project 'MPVCore'
+➜ Explicit dependency on target 'MPVCore' in project 'MPVCore'
+Target 'MPVCore' in project 'MPVCore' (no dependencies)

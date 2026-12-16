@@ -1,0 +1,4 @@
+module MPVCore {
+header "MPVCore-Swift.h"
+export *
+}
