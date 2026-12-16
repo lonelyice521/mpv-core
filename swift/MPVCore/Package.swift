@@ -19,9 +19,17 @@ let package = Package(
             dependencies: ["MPVCore"],
             path: "Sources/mpv-smoke"
         ),
+        .testTarget(
+            name: "MPVCoreTests",
+            dependencies: ["MPVCore"],
+            path: "Tests/MPVCoreTests"
+        ),
         .binaryTarget(
             name: "mpv",
             path: "../../dist/mpv-core.xcframework"
         ),
     ]
 )
+// 测试宿主配置（iOS/tvOS 真机测试需要）
+// 由于 xcframework 无模拟器 slice，真机测试需要宿主 app
+// 这里用 build-for-testing + 手动部署的方式
