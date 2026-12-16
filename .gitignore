@@ -1,0 +1,28 @@
+# Build artifacts
+build/
+dist/
+*.o
+*.dylib
+*.a
+*.so
+
+# Dependency sources (cloned externally)
+deps/
+
+# Xcode / Swift
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+.build/
+*.xcframework
+
+# macOS
+.DS_Store
+
+# Editor
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
