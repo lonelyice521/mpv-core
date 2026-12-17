@@ -11,6 +11,87 @@
 | iOS | arm64 | ✅ |
 | tvOS | arm64 | ✅ |
 
+## 格式支持矩阵
+
+mpv 内核（FFmpeg 63 + libavcodec 63.31.100）开箱支持主流容器与编码，三平台一致。
+
+### 容器
+
+| 容器 | 扩展名 | 状态 |
+|------|--------|------|
+| Matroska / WebM | `.mkv` `.webm` | ✅ |
+| QuickTime / MP4 / M4A / 3GP | `.mov` `.mp4` `.m4a` `.3gp` `.3g2` | ✅ |
+| AVI | `.avi` | ✅ |
+| MPEG-TS / M2TS | `.ts` `.m2ts` | ✅ |
+| FLV | `.flv` | ✅ |
+| HLS / DASH 流 | `.m3u8` `.mpd` | ✅ |
+
+### 视频编码
+
+| 编码 | 解码器 | 硬解 | 状态 |
+|------|--------|------|------|
+| H.264 / AVC | h264 | VideoToolbox | ✅ |
+| HEVC / H.265 | hevc | VideoToolbox | ✅ |
+| AV1 | **libdav1d**（软解）+ 原生 av1 | VideoToolbox（A17 Pro / M 系） | ✅ |
+| VP9 | vp9 | — | ✅ |
+| VP8 | vp8 | — | ✅ |
+| ProRes | prores | — | ✅ |
+| MPEG-4 Part 2 | mpeg4 | — | ✅ |
+| MPEG-2 | mpeg2video | — | ✅ |
+| VC-1 | vc1 | — | ✅ |
+| Theora | theora | — | ✅ |
+
+### 音频编码
+
+| 编码 | 解码器 | 状态 |
+|------|--------|------|
+| AAC | aac | ✅ |
+| MP3 | mp3 | ✅ |
+| MP2 | mp2 | ✅ |
+| AC-3 / E-AC-3 | ac3 / eac3 | ✅ |
+| **DTS / DTS-HD** | dca（core + MA/HRA/XLL/LBR 扩展） | ✅ |
+| FLAC | flac | ✅ |
+| Opus | opus | ✅ |
+| Vorbis | vorbis | ✅ |
+| TrueHD | truehd | ✅ |
+| ALAC | alac | ✅ |
+| WMA 系 | wmav1 / wmav2 / wmapro / wmalossless | ✅ |
+
+### 字幕
+
+| 字幕 | 解码器 | 状态 |
+|------|--------|------|
+| PGS（蓝光图像字幕） | pgssub | ✅ |
+| SubRip / SRT | subrip | ✅ |
+| ASS / SSA | ass / ssa | ✅ |
+| DVD subtitle | dvdsub | ✅ |
+| DVB subtitle | dvbsub | ✅ |
+| WebVTT | webvtt | ✅ |
+| Mov text | mov_text | ✅ |
+
+### 高动态范围 / Dolby Vision
+
+| 特性 | 实现 | 状态 |
+|------|------|------|
+| HDR10 / HLG | libplacebo 色调映射 | ✅ |
+| **Dolby Vision** | mpv dovi_split → FFmpeg dovi_split BSF → libdovi RPU 解析 → libplacebo `pl_shader_dovi_reshape` 颜色映射 | ✅ |
+| DV Profile 5 / 7 / 8 | 支持（Profile 7 拆 BL+EL，BL 为 HDR10 兼容流叠加 RPU 元数据还原 DV 色彩） | ✅ |
+
+> **DTS 说明**：DTS-HD High Resolution Audio (HRA) 与 Master Audio (MA) 均可解码；
+> DTS:X（基于 MA 的对象音频）解出核心 + 对象元数据，对象渲染需设备端支持。
+
+> **AV1 说明**：LGPL 构建不含 GPL 组件，AV1 软解用 dav1d（BSD-2）+ FFmpeg 原生 av1dec.c 双保险；
+> 硬解走 VideoToolbox（A17 Pro 芯片 / M 系芯片支持 AV1 硬解）。
+
+## 渲染能力
+
+| 能力 | 说明 |
+|------|------|
+| gpu-next + MoltenVK | 默认渲染链，Vulkan → Metal（iOS/tvOS/macOS 一致） |
+| CAMetalLayer 直渲 | iOS/tvOS/macOS 均支持外部 layer 渲染 |
+| 硬件解码 | VideoToolbox（H.264/HEVC/AV1，视芯片代际） |
+| 字幕渲染 | libass（ASS/SSA/SRT）+ mpv 内置 OSD（PGS/DVD/DVB 图像字幕） |
+
 ## 快速开始
 
 ### Swift Package Manager
