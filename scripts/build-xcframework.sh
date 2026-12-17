@@ -348,11 +348,11 @@ main() {
 	<array>
 PLIST
   for slice in "${slices[@]}"; do
-    local plat arch
+    local plat arch variant
     case "$slice" in
-      *-arm64-simulator) plat="${slice%-arm64-simulator}"; arch="arm64" ;;
-      *-arm64) plat="${slice%-arm64}"; arch="arm64" ;;
-      *) plat="$slice"; arch="arm64" ;;
+      *-arm64-simulator) plat="${slice%-arm64-simulator}"; arch="arm64"; variant="simulator" ;;
+      *-arm64) plat="${slice%-arm64}"; arch="arm64"; variant="" ;;
+      *) plat="$slice"; arch="arm64"; variant="" ;;
     esac
     cat >> "$plist" <<PLIST
 		<dict>
@@ -368,6 +368,17 @@ PLIST
 			</array>
 			<key>SupportedPlatform</key>
 			<string>$plat</string>
+PLIST
+    # simulator 切片必须带 SupportedPlatformVariant=simulator，否则 Xcode/SwiftPM
+    # 会把 *-simulator 与 device 切片当成两个等价定义而拒绝加载（"two equivalent
+    # library definitions"）。官方 xcodebuild -create-xcframework 生成的 plist 即含此键。
+    if [ -n "$variant" ]; then
+      cat >> "$plist" <<PLIST
+			<key>SupportedPlatformVariant</key>
+			<string>$variant</string>
+PLIST
+    fi
+    cat >> "$plist" <<PLIST
 		</dict>
 PLIST
   done

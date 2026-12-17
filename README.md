@@ -390,5 +390,5 @@ mpv-core/
 
 ## License
 
-mpv 核心库基于 GPL/LGPL（取决于构建配置），Swift 封装层 MIT。
-详见 [docs/SBOM.md](docs/SBOM.md)。
+mpv 核心库基于 **LGPL-2.1+**（LGPL 构建：FFmpeg 未启用 GPL/version3/nonfree 组件，mpv `-Dgpl=false`，排除 x264/x265/libbluray/libcurl/rubberband/libzvbi）；Swift 封装层 MIT。
+完整组件许可清单见 [docs/SBOM.md](docs/SBOM.md)，许可文本在 `dist/licenses/`。
