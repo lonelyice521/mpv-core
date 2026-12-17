@@ -8,7 +8,8 @@
 #     等测试不带交叉参数，框架检测从 host /System/Library/Frameworks 找而失败
 #   - c_args/cpp_args/objc_args 带 -isysroot/-arch/-DPREFIX 与 -I 前缀
 #   - c_link_args/cpp_link_args 带 -L 前缀 lib 与 vulkan-sdk-fake/lib
-#   - 模拟器用 iPhoneSimulator/AppleTVSimulator SDK + -m*-simulator-version-min
+#   - 模拟器用 iPhoneSimulator/AppleTVSimulator SDK + -target arm64-apple-<plat>15.0-simulator
+#     （注意：-m*-simulator-version-min 不是有效 clang flag，实测报 unknown argument）
 set -euo pipefail
 PLATFORM="${1:?usage: gen-cross.sh <ios|ios-sim|tvos|tvos-sim> <arm64|x86_64>}"
 ARCH="${2:?usage: gen-cross.sh <ios|ios-sim|tvos|tvos-sim> <arm64|x86_64>}"
@@ -18,21 +19,25 @@ case "$PLATFORM" in
   ios)
     SDK_PLAT=iPhoneOS
     MINFLAG="-miphoneos-version-min=15.0"
+    TRIPLE=""
     MESON_SYS=ios
     ;;
   ios-sim)
     SDK_PLAT=iPhoneSimulator
-    MINFLAG="-miphonesimulator-version-min=15.0"
+    MINFLAG=""
+    TRIPLE="arm64-apple-ios15.0-simulator"
     MESON_SYS=ios
     ;;
   tvos)
     SDK_PLAT=AppleTVOS
     MINFLAG="-mtvos-version-min=15.0"
+    TRIPLE=""
     MESON_SYS=tvos
     ;;
   tvos-sim)
     SDK_PLAT=AppleTVSimulator
-    MINFLAG="-mtvsimulator-version-min=15.0"
+    MINFLAG=""
+    TRIPLE="arm64-apple-tvos15.0-simulator"
     MESON_SYS=tvos
     ;;
   *) echo "unknown platform: $PLATFORM" >&2; exit 1 ;;
@@ -49,8 +54,14 @@ CLANG="$XCT/clang"
 
 # 编译参数（-I 前缀四目录：include / freetype2 / fribidi / harfbuzz）
 # meson 要求列表形式，每个参数独立元素
-C_ARGS="'-isysroot', '$SDK', '$MINFLAG', '-arch', '$ARCH', '-DPREFIX', '-I$PREFIX/include', '-I$PREFIX/include/freetype2', '-I$PREFIX/include/fribidi', '-I$PREFIX/include/harfbuzz'"
-L_ARGS="'-isysroot', '$SDK', '$MINFLAG', '-arch', '$ARCH', '-L$PREFIX/lib', '-L$PREFIX/vulkan-sdk-fake/lib'"
+# 模拟器用 -target <triple>（两个列表元素）；真机用 -m<plat>-version-min（单元素）
+if [ -n "$TRIPLE" ]; then
+  MINARGS="'-target', '$TRIPLE'"
+else
+  MINARGS="'$MINFLAG'"
+fi
+C_ARGS="'-isysroot', '$SDK', $MINARGS, '-arch', '$ARCH', '-DPREFIX', '-I$PREFIX/include', '-I$PREFIX/include/freetype2', '-I$PREFIX/include/fribidi', '-I$PREFIX/include/harfbuzz'"
+L_ARGS="'-isysroot', '$SDK', $MINARGS, '-arch', '$ARCH', '-L$PREFIX/lib', '-L$PREFIX/vulkan-sdk-fake/lib'"
 
 cat > "$PREFIX/cross.txt" <<EOF
 [binaries]
@@ -84,13 +95,19 @@ c_link_args = [$L_ARGS]
 cpp_link_args = [$L_ARGS]
 EOF
 
+# 模拟器：TRIPLE_FLAG="-target $TRIPLE"；真机：空
+if [ -n "$TRIPLE" ]; then
+  TRIPLE_FLAG="-target $TRIPLE"
+else
+  TRIPLE_FLAG=""
+fi
 cat > "$PREFIX/env.sh" <<EOF
 export PREFIX="$PREFIX"
 export SDK="$SDK"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-export LDFLAGS="-L$PREFIX/lib -isysroot $SDK $MINFLAG"
-export CPPFLAGS="-I$PREFIX/include -isysroot $SDK $MINFLAG"
+export LDFLAGS="-L$PREFIX/lib -isysroot $SDK $MINFLAG $TRIPLE_FLAG"
+export CPPFLAGS="-I$PREFIX/include -isysroot $SDK $MINFLAG $TRIPLE_FLAG"
 EOF
 
 echo "generated: $PREFIX/cross.txt"

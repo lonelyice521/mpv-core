@@ -1,13 +1,13 @@
 #!/bin/bash
-# mpv-core: FFmpeg LGPLv2.1+ 交叉构建脚本（iOS / tvOS）
+# mpv-core: FFmpeg LGPLv2.1+ 交叉构建脚本（iOS / tvOS / 模拟器）
 # 许可关键：--disable-gpl --disable-version3 --disable-nonfree --disable-libzvbi
-# 用法: ./scripts/build-ffmpeg-cross.sh ios|tvos
+# 用法: ./scripts/build-ffmpeg-cross.sh ios|tvos|ios-sim|tvos-sim
 #
-# dav1d 依赖：build-deps-tvos.sh / build-deps.sh 已构建 libdav1d 到 prefix
-# libplacebo 依赖 dovi+libdovi：build-deps.sh / build-deps-tvos.sh 已构建
+# dav1d 依赖：build-deps-*.sh 已构建 libdav1d 到对应 prefix
+# libplacebo 依赖 dovi+libdovi：build-deps.sh / build-deps-*.sh 已构建
 set -euo pipefail
 
-MODE="${1:?usage: build-ffmpeg-cross.sh ios|tvos}"
+MODE="${1:?usage: build-ffmpeg-cross.sh ios|tvos|ios-sim|tvos-sim}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/deps/FFmpeg"
 
@@ -24,6 +24,20 @@ case "$MODE" in
     PREFIX="$ROOT/build/prefix-tvos-arm64"
     SDK="$(xcrun --sdk appletvos --show-sdk-path)"
     MIN_OS="-mtvos-version-min=15.0"
+    TARGET="tvOS"
+    ;;
+  ios-sim)
+    BUILD="$ROOT/build/ffmpeg-ios-arm64-simulator"
+    PREFIX="$ROOT/build/prefix-ios-sim-arm64"
+    SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+    MIN_OS="-miphonesimulator-version-min=15.0"
+    TARGET="iOS"
+    ;;
+  tvos-sim)
+    BUILD="$ROOT/build/ffmpeg-tvos-arm64-simulator"
+    PREFIX="$ROOT/build/prefix-tvos-sim-arm64"
+    SDK="$(xcrun --sdk appletvsimulator --show-sdk-path)"
+    MIN_OS="-mtvos-simulator-version-min=15.0"
     TARGET="tvOS"
     ;;
   *) echo "unknown mode: $MODE"; exit 1;;

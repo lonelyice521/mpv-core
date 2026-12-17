@@ -18,16 +18,22 @@ prefix_of() { case "$1" in
   macos) echo "$BUILD/prefix" ;;
   ios)   echo "$BUILD/prefix-ios-arm64" ;;
   tvos)  echo "$BUILD/prefix-tvos-arm64" ;;
+  ios-sim) echo "$BUILD/prefix-ios-sim-arm64" ;;
+  tvos-sim) echo "$BUILD/prefix-tvos-sim-arm64" ;;
 esac; }
 libmpv_of() { case "$1" in
   macos) echo "$BUILD/mpv-lgpl/libmpv.2.dylib" ;;
   ios)   echo "$BUILD/prefix-ios-arm64/lib/libmpv.2.dylib" ;;
   tvos)  echo "$BUILD/prefix-tvos-arm64/lib/libmpv.2.dylib" ;;
+  ios-sim) echo "$BUILD/prefix-ios-sim-arm64/lib/libmpv.2.dylib" ;;
+  tvos-sim) echo "$BUILD/prefix-tvos-sim-arm64/lib/libmpv.2.dylib" ;;
 esac; }
 slice_of() { case "$1" in
   macos) echo "macos-arm64" ;;
   ios)   echo "ios-arm64" ;;
   tvos)  echo "tvos-arm64" ;;
+  ios-sim) echo "ios-arm64-simulator" ;;
+  tvos-sim) echo "tvos-arm64-simulator" ;;
 esac; }
 
 # ---------- soname：dylib 自己的 install_name 的 basename ----------
@@ -296,6 +302,11 @@ main() {
   if [ "$target" = "all" ] || [ "$target" = "macos" ]; then package_platform macos; fi
   if [ "$target" = "all" ] || [ "$target" = "ios" ]; then package_platform ios; fi
   if [ "$target" = "all" ] || [ "$target" = "tvos" ]; then package_platform tvos; fi
+  # simulator slice：仅在对应 prefix 已构建时加入（all 不强制模拟器）
+  if [ -d "$(prefix_of ios-sim)" ]; then package_platform ios-sim; fi
+  if [ -d "$(prefix_of tvos-sim)" ]; then package_platform tvos-sim; fi
+  if [ "$target" = "ios-sim" ]; then package_platform ios-sim; fi
+  if [ "$target" = "tvos-sim" ]; then package_platform tvos-sim; fi
 
   # 组装 xcframework：每个 slice 目录放 mpv.framework
   log "=== 组装 xcframework ==="
@@ -327,6 +338,7 @@ PLIST
   for slice in "${slices[@]}"; do
     local plat arch
     case "$slice" in
+      *-arm64-simulator) plat="${slice%-arm64-simulator}"; arch="arm64" ;;
       *-arm64) plat="${slice%-arm64}"; arch="arm64" ;;
       *) plat="$slice"; arch="arm64" ;;
     esac
