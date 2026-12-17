@@ -41,9 +41,15 @@ public final class MPVPlayer {
         handle = h
         applyConfiguration(h)
         // 默认配置（无 config 时的等价行为）：null 视频/音频输出 + idle。
-        // 需要画面/声音的宿主用带 MPVConfiguration 的 init 覆盖 vo/ao/wid。
-        mpv_set_option_string(h, "vo", "null")
-        mpv_set_option_string(h, "ao", "null")
+        // applyConfiguration 已按 config 设过 vo/ao/wid；这里只在宿主没给
+        // 画面/音频输出时补默认（headless 场景），否则会把 config 的
+        // gpu-next/moltenvk/wid 覆盖掉，导致有画面的引擎初始化失败。
+        if config.videoOutput == "null" {
+            mpv_set_option_string(h, "vo", "null")
+        }
+        if config.audioOutput == "null" {
+            mpv_set_option_string(h, "ao", "null")
+        }
         mpv_set_option_string(h, "idle", "yes")
         mpv_set_option_string(h, "terminal", "no")
         mpv_set_option_string(h, "osc", "no")
@@ -65,7 +71,9 @@ public final class MPVPlayer {
         setOptionString(h, "vo", config.videoOutput)
         if config.videoOutput != "null" {
             setOptionString(h, "gpu-api", config.gpuAPI)
-            setOptionString(h, "gpu-context", config.gpuContext)
+            if let ctx = config.gpuContext {
+                setOptionString(h, "gpu-context", ctx)
+            }
             setOptionString(h, "hwdec", config.hardwareDecoding)
         }
         if let wid = config.windowID {

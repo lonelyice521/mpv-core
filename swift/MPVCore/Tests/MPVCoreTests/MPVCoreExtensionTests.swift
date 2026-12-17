@@ -30,9 +30,11 @@ final class MPVCoreExtensionTests: XCTestCase {
     func testConfigurationFactories() {
         let apple = MPVConfiguration.appleStandard
         XCTAssertEqual(apple.audioOutput, "audiounit")
+        XCTAssertEqual(apple.gpuContext, "apple-tv")
 
         let mac = MPVConfiguration.macStandard
         XCTAssertEqual(mac.audioOutput, "coreaudio")
+        XCTAssertEqual(mac.gpuContext, "macvk")
 
         let headless = MPVConfiguration.headless
         XCTAssertEqual(headless.videoOutput, "null")

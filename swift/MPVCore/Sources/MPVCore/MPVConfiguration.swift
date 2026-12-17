@@ -38,8 +38,13 @@ public struct MPVConfiguration: Sendable {
     public var videoOutput: String = "gpu-next"
     /// mpv `gpu-api`。默认 "vulkan"。
     public var gpuAPI: String = "vulkan"
-    /// mpv `gpu-context`。Apple 平台默认 "moltenvk"。
-    public var gpuContext: String = "moltenvk"
+    /// mpv `gpu-context`。nil 表示不设置，由 mpv 按平台自动探测。
+    ///
+    /// 自动探测在 Apple 平台会选到正确的 context（macOS→macvk、
+    /// iOS/tvOS→apple-tv），但宿主显式设置可强制指定。注意各平台可用的
+    /// context 名不同：macOS 是 "macvk"，iOS/tvOS 是 "apple-tv"，没有
+    /// "moltenvk" 这个值（MoltenVK 是 Vulkan ICD，不是 gpu-context 名）。
+    public var gpuContext: String? = nil
     /// mpv `wid`：渲染目标窗口标识（iOS/tvOS 上是 CAMetalLayer 指针，macOS 上是 NSView 指针）。
     /// nil 表示不设置（无画面场景）。
     public var windowID: Int64? = nil
@@ -159,6 +164,7 @@ public struct MPVConfiguration: Sendable {
     public static var appleStandard: MPVConfiguration {
         var config = MPVConfiguration()
         config.audioOutput = "audiounit"
+        config.gpuContext = "apple-tv"
         return config
     }
 
@@ -166,6 +172,7 @@ public struct MPVConfiguration: Sendable {
     public static var macStandard: MPVConfiguration {
         var config = MPVConfiguration()
         config.audioOutput = "coreaudio"
+        config.gpuContext = "macvk"
         return config
     }
 
