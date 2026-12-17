@@ -195,36 +195,29 @@ public final class MPVPlayer {
     public func pause() { _ = command("cycle", "pause") }
     public func stop() { _ = command("stop") }
 
-    /// 绝对 seek（秒）。
+    /// 绝对 seek（秒）。同步执行（mpv_command_string），调用返回后 seek 已提交。
     public func seek(_ seconds: Double) {
         guard let handle else { return }
-        var args: [UnsafePointer<CChar>?] = [
-            "seek".withCString { $0 },
-            String(format: "%.3f", seconds).withCString { $0 },
-            "absolute".withCString { $0 },
-            nil,
-        ]
-        _ = mpv_command_async(handle, 0, &args)
+        let cmd = String(format: "seek %.3f absolute", seconds)
+        _ = cmd.withCString { mpv_command_string(handle, $0) }
     }
 
-    /// 相对 seek（秒，正向前进/后退）。
+    /// 相对 seek（秒，正向前进/后退）。同步执行。
     public func skip(_ seconds: Double) {
         guard let handle else { return }
-        var args: [UnsafePointer<CChar>?] = [
-            "seek".withCString { $0 },
-            String(format: "%.3f", seconds).withCString { $0 },
-            "relative".withCString { $0 },
-            nil,
-        ]
-        _ = mpv_command_async(handle, 0, &args)
+        let cmd = String(format: "seek %.3f relative", seconds)
+        _ = cmd.withCString { mpv_command_string(handle, $0) }
     }
 
     @discardableResult
     public func command(_ args: String...) -> Int32 {
         guard let handle else { return -1 }
-        var cArgs: [UnsafePointer<CChar>?] = args.map { $0.withCString { $0 } }
+        // withCString 的指针在闭包结束后失效；用 strdup 拷贝，mpv_command 同步消费后释放
+        var cArgs: [UnsafePointer<CChar>?] = args.map { UnsafePointer<CChar>(strdup($0)) }
         cArgs.append(nil)
-        return mpv_command(handle, &cArgs)
+        let rc = mpv_command(handle, &cArgs)
+        for pointer in cArgs where pointer != nil { free(UnsafeMutablePointer(mutating: pointer!)) }
+        return rc
     }
 
     // MARK: 属性（类型化读取）
