@@ -19,6 +19,17 @@ let package = Package(
             dependencies: ["MPVCore"],
             path: "Sources/mpv-smoke"
         ),
+        .executableTarget(
+            name: "mpv-pgs-test",
+            dependencies: ["MPVCore"],
+            path: "Sources/mpv-pgs-test"
+        ),
+        .executableTarget(
+            name: "mpv-window-test",
+            dependencies: ["MPVCore"],
+            path: "Sources/mpv-window-test",
+            linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("Metal")]
+        ),
         .testTarget(
             name: "MPVCoreTests",
             dependencies: ["MPVCore"],
