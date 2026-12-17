@@ -51,7 +51,7 @@ echo "[ffmpeg-$MODE] prefix=$PREFIX (dav1d/libdovi 来源)"
 
 mkdir -p "$BUILD" && cd "$BUILD"
 
-# dav1d 在 PREFIX/lib（build-deps-tvos.sh 产物）；pkg-config 找 dav1d.pc + dovi.pc
+# dav1d 在 PREFIX/lib（build-deps-cross.sh 产物）；pkg-config 找 dav1d.pc + dovi.pc
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 

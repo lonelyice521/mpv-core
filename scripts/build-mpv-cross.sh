@@ -33,6 +33,14 @@ esac
 # 下面的 combined PKG_CONFIG_PATH（prefix + ffmpeg）在其后覆盖，顺序不能反。
 [ -f "$PREFIX/env.sh" ] && . "$PREFIX/env.sh"
 
+# meson 1.12 交叉构建下，appleframeworks 依赖（audiounit→AudioToolbox、corevideo→CoreVideo 等）
+# 只把各自模块的 -framework 放进对应依赖的 link_args，不会把 AVFAudio/Metal/MetalKit/CoreMedia
+# 提升到 objc_link_args。旧真机构建当年是靠 shell 的 LDFLAGS 注入了这批 framework 才链过
+# （audio_out_ao_audiounit.m 需 AVAudioSession→AVFAudio，video_out_hwdec_hwdec_vt_pl.m 需
+#  MTLCreateSystemDefaultDevice→Metal）。重写后的 gen-cross.sh 不再注入，这里显式补回，
+# 避免依赖 -Wl,-undefined,dynamic_lookup（tvOS-simulator 已废弃该用法，且会掩盖真实缺失符号）。
+export LDFLAGS="$LDFLAGS -framework AVFAudio -framework Metal -framework MetalKit -framework CoreMedia"
+
 BUILD="$SRC/${MODE}-build"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$ROOT/build/ffmpeg-${MODE/-sim/-sim}-arm64/install/lib/pkgconfig"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"

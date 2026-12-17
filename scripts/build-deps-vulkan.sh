@@ -1,34 +1,46 @@
 #!/bin/bash
-# mpv-core: tvOS Vulkan 链构建脚本（复用 build/src-ios-arm64 源码树）
+# mpv-core: iOS/tvOS Vulkan 链构建脚本（复用 build/src-ios-arm64 源码树）
 # 顺序：Vulkan-Headers → SPIRV-Headers → SPIRV-Tools → glslang → shaderc
 #       → vulkan-sdk-fake 组装 → Vulkan-Loader → MoltenVK → libplacebo
-# 用法: ./scripts/build-deps-tvos-vulkan.sh [tvos|tvos-sim]   （缺省 tvos）
-# 前置：build-deps-tvos.sh 已跑完（字体/解码链）
+# 用法: ./scripts/build-deps-vulkan.sh [ios|ios-sim|tvos|tvos-sim]   （缺省 tvos）
+# 前置：build-deps-cross.sh 已跑完（字体/解码链）
 set -euo pipefail
 MODE="${1:-tvos}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "$MODE" in
+  ios)
+    PREFIX="$ROOT/build/prefix-ios-arm64"
+    SDK=/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk
+    CMAKE_SYS=iOS
+    ;;
+  ios-sim)
+    PREFIX="$ROOT/build/prefix-ios-sim-arm64"
+    SDK=/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk
+    CMAKE_SYS=iOS
+    ;;
   tvos)
     PREFIX="$ROOT/build/prefix-tvos-arm64"
     SDK=/Applications/Xcode.app/Contents/Developer/Platforms/AppleTVOS.platform/Developer/SDKs/AppleTVOS27.2.sdk
+    CMAKE_SYS=tvOS
     ;;
   tvos-sim)
     PREFIX="$ROOT/build/prefix-tvos-sim-arm64"
     SDK=/Applications/Xcode.app/Contents/Developer/Platforms/AppleTVSimulator.platform/Developer/SDKs/AppleTVSimulator27.2.sdk
+    CMAKE_SYS=tvOS
     ;;
-  *) echo "unknown mode: $MODE (usage: build-deps-tvos-vulkan.sh [tvos|tvos-sim])"; exit 1;;
+  *) echo "unknown mode: $MODE (usage: build-deps-vulkan.sh [ios|ios-sim|tvos|tvos-sim])"; exit 1;;
 esac
 [ -d "$SDK" ] || { echo "SDK not found: $SDK"; exit 1; }
 SRC="$ROOT/build/src-ios-arm64"
 XCT=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
 JOBS="$(sysctl -n hw.ncpu)"
-# 每个模式独立构建目录（tvos-build / tvos-sim-build），避免模拟器构建覆盖真机构建
+# 每个模式独立构建目录（ios-build / ios-sim-build / tvos-build / tvos-sim-build），避免互相覆盖
 BD="${MODE}-build"
 mkdir -p "$PREFIX/lib" "$PREFIX/include" "$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-# Vulkan 链 cmake 交叉（CMAKE_SYSTEM_NAME=tvOS 触发 tvOS-Initialize.cmake）
-CROSS="-DCMAKE_SYSTEM_NAME=tvOS -DCMAKE_OSX_SYSROOT=$SDK -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"
+# Vulkan 链 cmake 交叉（CMAKE_SYSTEM_NAME=iOS/tvOS 触发对应 Initialize.cmake）
+CROSS="-DCMAKE_SYSTEM_NAME=$CMAKE_SYS -DCMAKE_OSX_SYSROOT=$SDK -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"
 
 # 1. Vulkan-Headers (Apache-2.0) — 纯头文件
 cd "$SRC/Vulkan-Headers" && rm -rf "$BD"

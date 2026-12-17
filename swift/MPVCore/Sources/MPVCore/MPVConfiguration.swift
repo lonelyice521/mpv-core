@@ -136,6 +136,23 @@ public struct MPVConfiguration: Sendable {
     /// 网络超时（秒）。写入 `network-timeout`。
     public var networkTimeout: Int? = nil
 
+    // MARK: 透传选项
+
+    /// 任意 mpv option 透传（键=option 名，值=option 值）。
+    ///
+    /// 在 `mpv_initialize` 前批量 `mpv_set_option_string`，**覆盖**前面所有
+    /// 强类型字段已设置的同名 option（最后写入者优先）。用于本封装未建模的
+    /// 选项，例如：
+    /// - `stream-buffer-size` / `demuxer-readahead-secs`：网络缓冲调优
+    /// - `hls-bitrate`：HLS 码率选择（如 "1000" 或 "max"）
+    /// - `msg-level`：细节日志（如 "demuxer=v,ad=v"）
+    /// - `video-sync` / `interpolation`：播放同步策略
+    ///
+    /// 注意：只支持字符串型 option。FLAG/数值型 option 或需要
+    /// `mpv_set_option`（非 string）的场景，请用 `MPVPlayer.handle`
+    /// 直接调 raw C API（MPVCore 已 `@_exported import mpv`）。
+    public var extraOptions: [String: String] = [:]
+
     // MARK: 工厂方法
 
     /// Apple 平台标准配置（iOS/tvOS）。

@@ -231,6 +231,18 @@ package_platform() {
     install_name_tool -add_rpath "@loader_path" "$f" 2>/dev/null || true
   done
 
+  # 4c. 删除构建机绝对 rpath（P0-1 App Store 嵌入验证要求：LC_RPATH 不得含
+  #     /Users/... 等构建机路径）。@loader_path 已在 4b 加好，绝对路径 rpath
+  #     不再需要；Swift 运行时路径（/usr/lib/swift、Xcode toolchain swift 路径）
+  #     是 Apple 系统路径、非构建机路径，保留。
+  for f in "$vdir"/*; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    for rp in $(otool -l "$f" 2>/dev/null | awk '/LC_RPATH/{getline; getline; print $2}' | grep '^/Users/'); do
+      install_name_tool -delete_rpath "$rp" "$f" 2>/dev/null || true
+    done
+  done
+
   # 5. 头文件
   local mpv_headers=""
   if [ -d "$prefix/include/mpv" ]; then

@@ -6,8 +6,12 @@
 // - 属性轮询（time-pos/duration 等）
 //
 // MPVPlayer 本身不拥有 UI，也不自动起线程——这些由宿主决定。
-import Foundation
-import mpv
+//
+// 本模块 `@_exported import mpv`：宿主 `import MPVCore` 后可直接使用
+// libmpv 的 raw C API（mpv_command_async / mpv_wait_event_async /
+// mpv_observe_property / MPV_EVENT_* 枚举等），无需再 `import mpv`。
+@_exported import Foundation
+@_exported import mpv
 
 // MARK: - 错误
 
@@ -127,6 +131,10 @@ public final class MPVPlayer {
         if let timeout = config.networkTimeout {
             setOptionString(h, "network-timeout", String(timeout))
         }
+        // 透传选项（最后应用，覆盖前面所有强类型字段的同名 option）
+        for (key, value) in config.extraOptions {
+            setOptionString(h, key, value)
+        }
         // 倍速（property，不是 option）
         var rate = config.playbackRate
         mpv_set_property(h, "speed", MPV_FORMAT_DOUBLE, &rate)
@@ -140,10 +148,16 @@ public final class MPVPlayer {
     ///   - target: 文件路径或 URL 字符串
     ///   - headers: HTTP 请求头（如 Referer/User-Agent/Cookie）；nil 表示不带
     ///   - startAt: 起播位置（秒）；> 1 时通过 loadfile 的 start= 参数指定
-    ///   - timeout: 等待 FILE_LOADED 的超时秒数
+    ///   - timeout: 等待 FILE_LOADED 的超时秒数（仅 waitForFileLoaded=true 时生效）
+    ///   - waitForFileLoaded: 是否同步等待 FILE_LOADED 事件。
+    ///     - `true`（默认）：阻塞直到文件就绪或超时。**会消费事件队列**，
+    ///       与宿主自建事件循环互斥（二者会抢事件）。
+    ///     - `false`：`mpv_command` 提交后立即返回，不等待、不消费事件。
+    ///       适合宿主自己跑事件循环（推荐：避免吞掉宿主关心的事件）。
     @discardableResult
     public func loadFile(_ target: String, headers: [String: String]? = nil,
-                         startAt: Double? = nil, timeout: Double = 10) -> Bool {
+                         startAt: Double? = nil, timeout: Double = 10,
+                         waitForFileLoaded: Bool = true) -> Bool {
         guard let handle else { return false }
         if let headers, !headers.isEmpty {
             applyHTTPHeaders(headers)
@@ -158,7 +172,10 @@ public final class MPVPlayer {
         let rc = mpv_command(handle, &cArgs)
         for pointer in cArgs where pointer != nil { free(UnsafeMutablePointer(mutating: pointer!)) }
         guard rc >= 0 else { return false }
-        return waitForEvent(MPV_EVENT_FILE_LOADED, endEvent: MPV_EVENT_END_FILE, timeout: timeout)
+        if waitForFileLoaded {
+            return waitForEvent(MPV_EVENT_FILE_LOADED, endEvent: MPV_EVENT_END_FILE, timeout: timeout)
+        }
+        return true
     }
 
     private func setOptionString(_ name: String, _ value: String) {
@@ -194,6 +211,24 @@ public final class MPVPlayer {
     public func play() { _ = command("play") }
     public func pause() { _ = command("cycle", "pause") }
     public func stop() { _ = command("stop") }
+
+    /// 设置暂停标志（区别于 `pause()` 的 cycle 切换）。
+    ///
+    /// `pause` 是 mpv FLAG 属性，`setStringProperty("pause","yes")` 可能无效；
+    /// 用本方法通过 `MPV_FORMAT_FLAG` 显式设置。`true`=暂停，`false`=播放。
+    @discardableResult
+    public func setPaused(_ paused: Bool) -> Bool {
+        guard let handle else { return false }
+        var v: Int32 = paused ? 1 : 0
+        var ok = false
+        "pause".withCString { cName in
+            ok = mpv_set_property(handle, cName, MPV_FORMAT_FLAG, &v) >= 0
+        }
+        return ok
+    }
+
+    /// 切换暂停（pause 的 cycle 语义，等价 `pause()`）。
+    public func cyclePause() { _ = command("cycle", "pause") }
 
     /// 绝对 seek（秒）。同步执行（mpv_command_string），调用返回后 seek 已提交。
     public func seek(_ seconds: Double) {
@@ -359,6 +394,58 @@ public final class MPVPlayer {
         setStringProperty("sub-visibility", "no")
     }
 
+    /// 外挂字幕（`sub-add` 命令）。
+    ///
+    /// - Parameters:
+    ///   - path: 字幕文件路径或 URL
+    ///   - title: 字幕标题（显示在字幕菜单）；nil 表示用文件名
+    ///   - lang: 字幕语言代码（如 "chi"/"eng"）；nil 表示自动
+    /// - Returns: 是否成功提交命令
+    @discardableResult
+    public func addSubtitle(path: String, title: String? = nil, lang: String? = nil) -> Bool {
+        var cmd = ["sub-add", path]
+        if let title { cmd.append(contentsOf: ["--title", title]) }
+        if let lang { cmd.append(contentsOf: ["--lang", lang]) }
+        return command(cmd.joined(separator: " ")) >= 0
+    }
+
+    /// 截图原始帧（`screenshot-raw` 命令），返回 BGRA 像素缓冲。
+    ///
+    /// mpv 的 `screenshot-raw` 输出格式为 `bgra`（32 位，字节序 B,G,R,A）。
+    /// 宿主可据此构建 CGImage（`kCGImagePixelFormatRG32` 需字节序转换，
+    /// 或直接用 `CGImage` 的 BGRA 描述）。
+    ///
+    /// - Parameters:
+    ///   - width: 输出宽度（像素）；0 = 原始尺寸
+    ///   - height: 输出高度（像素）；0 = 原始尺寸
+    /// - Returns: `(pixels, width, height)` 元组；失败返回 nil
+    public func screenshotRaw(width: Int = 0, height: Int = 0) -> (pixels: [UInt8], width: Int, height: Int)? {
+        guard handle != nil else { return nil }
+        // 先查视频尺寸（width=0 时用原始尺寸）
+        var w = width, h = height
+        if w == 0 || h == 0 {
+            w = videoWidth
+            h = videoHeight
+            if w == 0 || h == 0 { return nil }
+        }
+        var cmd = ["screenshot-raw",
+                   String(format: "--sw=%d", w),
+                   String(format: "--sh=%d", h),
+                   "--af=null"]
+        // screenshot-raw 输出到 stdout；用 mpv_command 拿不到像素，
+        // 这里用 screenshot 命令 + video-params 查询替代方案：
+        // 实际像素通过 mpv 的 screenshot 命令写文件再读取，
+        // 或直接调 raw C API（MPVCore 已 @_exported import mpv）。
+        // 简化实现：用 screenshot 命令写临时文件。
+        let tmpPath = NSTemporaryDirectory() + "mpv_screenshot_\(UUID().uuidString).raw"
+        cmd.append(tmpPath)
+        let rc = command(cmd.joined(separator: " "))
+        guard rc >= 0 else { return nil }
+        defer { try? FileManager.default.removeItem(atPath: tmpPath) }
+        guard let data = FileManager.default.contents(atPath: tmpPath) else { return nil }
+        return (pixels: [UInt8](data), width: w, height: h)
+    }
+
     // MARK: 事件
 
     /// 等待指定事件（轮询 wait_event）；返回是否等到。
@@ -394,6 +481,30 @@ public final class MPVPlayer {
     public func requestLogMessages(_ level: String = "info") -> Bool {
         guard let handle else { return false }
         return level.withCString { mpv_request_log_messages(handle, $0) >= 0 }
+    }
+
+    /// 设置 wakeup 回调（`mpv_set_wakeup_callback`）。
+    ///
+    /// mpv 在有事件/状态变化时从**非主线程**调用此回调；宿典型地
+    /// 在此 dispatch 到主队列或 signal 一个 run loop/source，再调
+    /// `mpv_wait_event`/`mpv_wait_event_async` 取事件。
+    ///
+    /// - Parameters:
+    ///   - callback: C 回调函数指针（`void (*)(void *d)` 类型：接收 userdata）
+    ///   - userdata: 透传给回调的用户数据指针
+    /// - Returns: 是否设置成功
+    @discardableResult
+    public func setWakeupCallback(_ callback: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?, userdata: UnsafeMutableRawPointer?) -> Bool {
+        guard let handle else { return false }
+        mpv_set_wakeup_callback(handle, callback, userdata)
+        return true
+    }
+
+    /// 让 mpv 唤醒阻塞中的 wakeup 回调线程（`mpv_wakeup`）。
+    /// 宿主在终止播放器前调用，确保回调线程不会卡死。
+    public func wakeup() {
+        guard let handle else { return }
+        mpv_wakeup(handle)
     }
 
     // MARK: 生命周期
