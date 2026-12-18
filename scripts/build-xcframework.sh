@@ -302,7 +302,17 @@ UMBRELLA
 </plist>
 FPLIST
 
-  log "$plat 完成: $(ls "$vdir" | wc -l | tr -d ' ') 文件"
+  # 8. ad-hoc 签名 framework 内所有 Mach-O（主二进制 + 全部 dylib）。
+  #    install_name_tool 会破坏/清空已有签名，而 flat framework 的内嵌 dylib
+  #    不会被 Xcode 自动签名（Xcode 只签 framework 主二进制），导致真机 dyld
+  #    报 "missing code signature" 拒载。ad-hoc 签名让每个 Mach-O 都带有效
+  #    LC_CODE_SIGNATURE；Xcode embed 时用团队证书重签整个 framework。
+  for f in "$vdir"/*; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    codesign --force --sign - "$f" 2>/dev/null || true
+  done
+  log "$plat 完成: $(ls "$vdir" | wc -l | tr -d ' ') 文件，已 ad-hoc 签名"
 }
 
 # ---------- 主流程 ----------
