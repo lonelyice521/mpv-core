@@ -218,8 +218,17 @@ public final class MPVPlayer {
         setOptionString("http-header-fields", fields.joined(separator: "\n"))
     }
 
-    public func play() { _ = command("play") }
-    public func pause() { _ = command("cycle", "pause") }
+    /// 恢复播放。mpv 没有 `play` 命令（`mpv_command("play")` 返回
+    /// `Command 'play' not found.`，在日志里显示为 `[e][main] Command 'play'
+    /// not found.`），所以必须直接清 `pause` 属性。loadfile 之后 mpv 默认
+    /// `pause=no` 会自动起播，因此旧实现里这条命令失败是静默的，直到用户
+    /// 暂停后再调 `play()` 才暴露为「无法恢复播放」。
+    public func play() { _ = setPaused(false) }
+
+    /// 暂停。幂等（不依赖当前 pause 状态），避免 cycle 语义在状态不同步时
+    /// 把已暂停的流重新切回播放。
+    public func pause() { _ = setPaused(true) }
+
     public func stop() { _ = command("stop") }
 
     /// 设置暂停标志（区别于 `pause()` 的 cycle 切换）。
@@ -237,7 +246,7 @@ public final class MPVPlayer {
         return ok
     }
 
-    /// 切换暂停（pause 的 cycle 语义，等价 `pause()`）。
+    /// 切换暂停（pause 的 cycle 语义）。区别于 `pause()` 的幂等暂停。
     public func cyclePause() { _ = command("cycle", "pause") }
 
     /// 绝对 seek（秒）。同步执行（mpv_command_string），调用返回后 seek 已提交。
@@ -351,13 +360,27 @@ public final class MPVPlayer {
     public var pausedForCache: Bool { boolProperty("paused-for-cache") }
     public var voConfigured: Bool { boolProperty("vo-configured") }
 
-    /// 缓存已缓冲到的位置（time-pos + demuxer-cache-time）。
+    /// 缓存已缓冲到的绝对时间戳（mpv `demuxer-cache-time` = `demuxer-cache-state/cache-end`）。
+    /// 注意：这个值本身与 `time-pos` 同轴（绝对秒），不需要再加 `timePos`。
     public var bufferEnd: Double {
-        let cacheTime = doubleProperty("demuxer-cache-time")
-        return cacheTime >= 0 ? timePos + cacheTime : 0
+        let cacheEnd = doubleProperty("demuxer-cache-time")
+        return cacheEnd >= 0 ? cacheEnd : 0
     }
 
-    /// 缓存速度（字节/秒）。
+    /// 当前播放位置之后已缓冲的秒数（mpv `demuxer-cache-duration`）。
+    /// 进度条的浅色「已缓冲」段用它；旧 KSPlayer 引擎也是取这个属性。
+    public var bufferedAhead: TimeInterval {
+        max(0, doubleProperty("demuxer-cache-duration"))
+    }
+
+    /// 缓存里的前向字节数（mpv `demuxer-cache-state/fw-bytes`）。
+    /// 供进度条/网速回退采样使用；无缓存或属性不可用时为 0。
+    public var cachedBytes: Int64 {
+        let v = intProperty("demuxer-cache-state/fw-bytes")
+        return v > 0 ? v : 0
+    }
+
+    /// 缓存速度（字节/秒）。mpv 的 `cache-speed` 即 `demuxer-cache-state/raw-input-rate`。
     public var cacheSpeed: Double { doubleProperty("cache-speed") }
 
     /// 当前音轨 id（-1 = 无）。
@@ -371,8 +394,28 @@ public final class MPVPlayer {
     /// 源视频尺寸（video-params/w, video-params/h）。
     public var sourceWidth: Int { Int(intProperty("video-params/w")) }
     public var sourceHeight: Int { Int(intProperty("video-params/h")) }
-    /// 视频编码。
+    /// 视频编码（"video-codec" 是解码器/编码器描述，如 "HEVC Main 10" 或 "h264"）。
     public var videoCodec: String { stringProperty("video-codec") }
+    /// 容器格式名：优先 `file-format`（lavf filetype，如 "matroska,webm"、
+    /// "mov,mp4,m4a,3gp,3g2,mj2"），否则 `current-demuxer`（"hls" 等）。
+    /// URL 后缀不可靠（夸克代理路径可能没有扩展名或 .bin）时，用这个显示格式。
+    public var containerName: String {
+        let format = stringProperty("file-format")
+        if !format.isEmpty { return format }
+        return stringProperty("current-demuxer")
+    }
+    /// 容器声明的帧率（`container-fps`）。
+    public var containerFPS: Double { doubleProperty("container-fps") }
+    /// 估计的输出帧率（`estimated-vf-fps`），`container-fps` 不可用时兜底。
+    public var estimatedVFFPS: Double { doubleProperty("estimated-vf-fps") }
+    /// 视频色彩参数（`video-params/*`）：色域原色 / 传递曲线 / 亮度 / 像素格式。
+    /// primaries="bt.2020"、gamma="pq"/"hlg" 表示 HDR；pixelformat="p010" 即 10bit。
+    public var videoPrimaries: String { stringProperty("video-params/primaries") }
+    public var videoGamma: String { stringProperty("video-params/gamma") }
+    public var videoLight: String { stringProperty("video-params/light") }
+    public var videoPixelFormat: String { stringProperty("video-params/pixelformat") }
+    /// 音频编码（`audio-codec`，如 "eac3" / "aac"）。
+    public var audioCodecName: String { stringProperty("audio-codec") }
 
     // MARK: 轨道
 

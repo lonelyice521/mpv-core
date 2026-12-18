@@ -315,6 +315,29 @@ FPLIST
     [ -L "$f" ] && continue
     codesign --force --sign - "$f" 2>/dev/null || true
   done
+  # 9. Vulkan ICD manifest（MoltenVK）：
+  #    新 mpv 的 apple-tv context / libplacebo 走 Khronos Vulkan loader（libvulkan.1.4.371.dylib）。
+  #    loader 需要找到 MoltenVK 的 ICD manifest（vulkan/icd.d/*.json）。loader 会先在主 bundle
+  #    的 Resources 目录下找 vulkan/icd.d（tvOS/iOS 的 flat bundle = <App>.app/vulkan/icd.d），
+  #    也可以用 VK_DRIVER_FILES 指向 json。这里在 framework 根放一份（library_path 相对 manifest
+  #    所在目录），宿主 App 在 postBuildScript 里拷到 <App>.app/vulkan/icd.d/ 并改写 library_path；
+  #    或运行时 setenv VK_DRIVER_FILES=<...>/mpv.framework/MoltenVK_icd.json 直接使用。
+  local mvkdylib; mvkdylib=$(cd "$vdir" && ls libMoltenVK.*.dylib 2>/dev/null | grep -v '\.dylib\.' | head -1)
+  if [ -n "$mvkdylib" ]; then
+    cat > "$vdir/MoltenVK_icd.json" <<ICD
+{
+    "file_format_version" : "1.0.0",
+    "ICD": {
+        "library_path" : "./$mvkdylib",
+        "api_version" : "1.4.0",
+        "is_portability_driver" : true
+    }
+}
+ICD
+    log "$plat ICD manifest: MoltenVK_icd.json -> ./$mvkdylib"
+  else
+    log "$plat 警告: 未找到 libMoltenVK.*.dylib，跳过 MoltenVK_icd.json"
+  fi
   log "$plat 完成: $(ls "$vdir" | wc -l | tr -d ' ') 文件，已 ad-hoc 签名"
 }
 

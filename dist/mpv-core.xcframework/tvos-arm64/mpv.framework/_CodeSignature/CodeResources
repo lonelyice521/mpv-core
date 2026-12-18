@@ -38,7 +38,7 @@
 		</data>
 		<key>libMoltenVK.1.4.3.dylib</key>
 		<data>
-		097cS08pAX1XmBud6M51zKkRnnw=
+		wO6etN8rA2dR8K5OCHR5JAKhLd8=
 		</data>
 		<key>libass.9.dylib</key>
 		<data>
@@ -90,7 +90,7 @@
 		</data>
 		<key>libmpv.2.dylib</key>
 		<data>
-		+dmABbYMX3zA3maSh2T+MIwSy10=
+		mFuADSXYLeAXoifTo40JLdjkdFc=
 		</data>
 		<key>libplacebo.419.dylib</key>
 		<data>
@@ -172,8 +172,13 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			JcwmgrnXqs5dvYlY2OxPjScLOzbHWIACTeEW6wgo868=
+			lfcSDmd9JOu3WTiTLM8qhfzokfgzNxjET7oVzbRdNi0=
 			</data>
+		</dict>
+		<key>libMoltenVK.1.dylib</key>
+		<dict>
+			<key>symlink</key>
+			<string>libMoltenVK.1.4.3.dylib</string>
 		</dict>
 		<key>libass.9.dylib</key>
 		<dict>
@@ -293,7 +298,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Tgk7RRumiZ8Jwosd7VSh+kJoiD3TjAN8m67m4hszGiY=
+			MWoO4KOEFkQS4MmFHSMAYV+TT7m0j4QeoRahrjnPVxA=
 			</data>
 		</dict>
 		<key>libplacebo.419.dylib</key>
