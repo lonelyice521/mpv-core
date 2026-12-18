@@ -307,6 +307,9 @@ FPLIST
   #    不会被 Xcode 自动签名（Xcode 只签 framework 主二进制），导致真机 dyld
   #    报 "missing code signature" 拒载。ad-hoc 签名让每个 Mach-O 都带有效
   #    LC_CODE_SIGNATURE；Xcode embed 时用团队证书重签整个 framework。
+  #    注意：真机 dyld 只接受团队证书签名，ad-hoc 会被拒（"code signature
+  #    invalid"）。Xcode 的 codeSign: true 对 framework bundle 只签主二进制，
+  #    内嵌 dylib 需要 postBuildScript 用团队证书补签（见 tv 工程 project.yml）。
   for f in "$vdir"/*; do
     [ -f "$f" ] || continue
     [ -L "$f" ] && continue
