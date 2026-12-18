@@ -53,6 +53,7 @@ public final class MPVPlayer {
         mpv_set_option_string(h, "idle", "yes")
         mpv_set_option_string(h, "terminal", "no")
         mpv_set_option_string(h, "osc", "no")
+        mpv_set_option_string(h, "osd-bar", "no")
         mpv_set_option_string(h, "input-default-bindings", "no")
         let rc = mpv_initialize(h)
         guard rc >= 0 else {
@@ -124,6 +125,7 @@ public final class MPVPlayer {
         // 日志/调试
         setOptionString(h, "terminal", config.disableTerminal ? "no" : "yes")
         setOptionString(h, "osc", config.disableOSC ? "no" : "yes")
+        setOptionString(h, "osd-bar", config.disableOSDBar ? "no" : "yes")
         setOptionString(h, "input-default-bindings", config.disableInputBindings ? "no" : "yes")
         setOptionString(h, "input-media-keys", config.disableMediaKeys ? "no" : "yes")
         if let level = config.logLevel {
@@ -335,6 +337,13 @@ public final class MPVPlayer {
 
     public var duration: Double { doubleProperty("duration") }
     public var timePos: Double { doubleProperty("time-pos") }
+    /// File size in bytes as reported by the demuxer (Content-Length or local
+    /// file). Negative means unavailable (streaming without size, or no
+    /// demuxer yet) — callers should treat <= 0 as unknown.
+    public var fileSize: Int64 {
+        let v = intProperty("file-size")
+        return v < 0 ? -1 : v
+    }
     public var isPaused: Bool { boolProperty("pause") }
     public var volume: Int { Int(doubleProperty("volume")) }
     public var speed: Double { doubleProperty("speed") }

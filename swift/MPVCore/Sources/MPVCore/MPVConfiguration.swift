@@ -125,6 +125,8 @@ public struct MPVConfiguration: Sendable {
     public var disableTerminal: Bool = true
     /// 是否关闭 OSC。默认 true。写入 `osc`。
     public var disableOSC: Bool = true
+    /// 是否关闭 OSD 进度/音量条（快进/调音量时 mpv 自带的那个小条）。默认 true。写入 `osd-bar`。
+    public var disableOSDBar: Bool = true
     /// 是否关闭默认按键绑定。默认 true。写入 `input-default-bindings`。
     public var disableInputBindings: Bool = true
     /// 是否关闭媒体键。默认 true。写入 `input-media-keys`。
