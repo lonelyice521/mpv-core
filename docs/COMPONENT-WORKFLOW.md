@@ -199,10 +199,17 @@ player.play()
 
 ---
 
-## 5. ⚠️ 关键风险：定制 commit（已备份到 fork）
+## 5. ⚠️ 关键风险：定制 commit（已全部备份到 fork）
 
-`deps/` 在 `.gitignore` 里，**mpv 的 3 个 Apple 平台定制 commit 只在本地工作区 + fork 分支**：
+`deps/` 在 `.gitignore` 里，组件源码不入库。**三个许可敏感组件全部建了 fork 备份**：
 
+| 组件 | fork | 分支 | 内容 | 定制？ |
+|------|------|------|------|--------|
+| mpv | `lonelyice521/mpv` | `apple-tv` | 3 个 Apple 平台 patch + 基线 9880c3f | **是** |
+| FFmpeg | `lonelyice521/FFmpeg` | `mpv-core` | pin 2a47545（LGPL 构建基线） | 否（纯 upstream） |
+| libdovi | `lonelyice521/dovi_tool` | `mpv-core` | pin 41dae64（libdovi 3.4.0） | 否（纯 upstream） |
+
+**mpv 的 3 个定制 commit**（丢了 iOS/tvOS 就渲染不出来）：
 ```
 6bdad7e feat(apple-tv): HDR10 passthrough via preferred_csp display colour space
 c6d05b9 fix(apple-tv): detect host drawableSize changes in control(), trigger VO_EVENT_RESIZE
@@ -210,19 +217,22 @@ d2bee03 feat(vulkan): add apple-tv rendering context for iOS/tvOS
 9880c3f vo_gpu_next/context: swap OpenGL buffers through libplacebo  ← upstream 基线
 ```
 
-前 3 个是 mpv-core 加的（Apple 渲染/HDR10/resize），**丢了 iOS/tvOS 就渲染不出来**。
-FFmpeg/libdovi 目前无定制（纯 upstream commit）。
+FFmpeg/libdovi 目前无定制（纯 upstream commit），fork 分支只是 pin 住构建基线，
+方便复现和将来打 patch。本地 `deps/{mpv,FFmpeg,libdovi}` 都加了 `fork` remote（无 token，需推时临时带）。
 
-**✅ 已备份**：fork `github.com/lonelyice521/mpv` 的 `apple-tv` 分支（含全部 3 个定制
-commit，基线 9880c3f）。升级 mpv 时从该分支 rebase，或 `git am docs/mpv-patches/000*.patch`。
-本地 `deps/mpv` 也加了 `fork` remote（无 token，需推时临时带）。
-
-**升级 mpv 的标准动作**：
+**升级 mpv 的标准动作**（有定制，要 rebase）：
 ```bash
 cd deps/mpv
 git fetch fork
 git checkout -b apple-tv-<新版本> fork/apple-tv   # 或 checkout 新 upstream tag 后 rebase
 # 若 upstream 大改导致冲突，逐 commit resolve；patch 文件在 docs/mpv-patches/ 兜底
+```
+
+**升级 FFmpeg/libdovi 的标准动作**（无定制，直接换基线）：
+```bash
+cd deps/FFmpeg   # 或 deps/libdovi
+git fetch origin && git checkout <新版本tag>
+# 若要打本地 patch：git checkout -b mpv-core-<新版本> && 提交，再推 fork/mpv-core-<新版本>
 ```
 
 ---
