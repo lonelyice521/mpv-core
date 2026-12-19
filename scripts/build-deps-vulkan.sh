@@ -112,5 +112,20 @@ cmake -B "$BD" $CROSS -DCMAKE_INSTALL_PREFIX="$PREFIX" -DBUILD_TESTS=OFF \
 cmake --build "$BD" -j$JOBS >/dev/null && cmake --build "$BD" --target install >/dev/null
 echo "[V7] Vulkan-Loader OK"
 
+# Vulkan-Loader 的 dylib 不继承 CMAKE_OSX_DEPLOYMENT_TARGET（minos 落成 SDK 版本），
+# App Store 验证会报 ITMS/90208 "does not support the minimum OS Version"；
+# 用 vtool 显式修正 platform/minos（iOS=2, iOS sim=7, tvOS=3, tvOS sim=8）。
+case "$MODE" in
+  ios)      VT_PLAT=2 ;;
+  ios-sim)  VT_PLAT=7 ;;
+  tvos)     VT_PLAT=3 ;;
+  tvos-sim) VT_PLAT=8 ;;
+esac
+for f in "$PREFIX"/lib/libvulkan*.dylib; do
+  [ -L "$f" ] && continue
+  vtool -set-build-version "$VT_PLAT" 15.0 27.2 -replace -output "$f" "$f" >/dev/null
+done
+echo "[V7b] vtool minos 15.0 OK"
+
 echo ""
 echo "=== Vulkan 链（headers/tools/loader）完成；MoltenVK + libplacebo 见下一步 ==="
