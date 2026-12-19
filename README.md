@@ -140,10 +140,13 @@ player.play()
 ```swift
 .binaryTarget(
     name: "mpv-core",
-    url: "https://github.com/lonelyice521/mpv-core/releases/download/<tag>/mpv-core.xcframework.zip",
-    checksum: "<该 zip 的 sha256>"
+    url: "https://github.com/lonelyice521/mpv-core/releases/download/v0.1.0/mpv-core.xcframework.zip",
+    checksum: "6a59a786ed51bc27b9245ffeaee33ee28d7b0d7af34c7d040f90d9e8cd9c0081"
 )
 ```
+
+> **私有仓注意**：本仓库是私有的，消费方需先 `gh auth login`（或配 `~/.netrc` / git credential），
+> SwiftPM 才能拉取 release 资产；否则 `.binaryTarget` 下载会 401/404。开源分发可把仓库转 public。
 
 > 完整构建（从源码重建 5 个 slice）见 [docs/MPVCORE_ARCHITECTURE.md](docs/MPVCORE_ARCHITECTURE.md) §4；
 > 组件版本基线、格式支持矩阵、真机验证记录见下文与同文档 §1。
