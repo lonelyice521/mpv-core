@@ -6,6 +6,7 @@
 > **仓库已公开。** Release 资产免鉴权下载：
 > `https://github.com/lonelyice521/mpv-core/releases/download/v0.1.1/mpv-core.xcframework.zip`
 > 快速接入示例工程见 [`examples/ios-quickstart/`](examples/ios-quickstart)——`xcodegen generate` 后打开即跑。
+> 升级组件 / 对外接线的标准流程见 [`docs/COMPONENT-WORKFLOW.md`](docs/COMPONENT-WORKFLOW.md)。
 
 ## 平台支持
 
