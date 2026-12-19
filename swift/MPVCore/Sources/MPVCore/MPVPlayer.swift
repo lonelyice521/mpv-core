@@ -210,22 +210,51 @@ public final class MPVPlayer {
     /// 应用 HTTP 头到 mpv（loadfile 前自动调用；也可手动提前设置）。
     ///
     /// 注意：User-Agent 走专用 `user-agent` option（libmpv 在 iOS 上对
-    /// http-header-fields 里的 UA 会 400）；其余走 `http-header-fields`，
-    /// 用换行分隔（避免逗号分隔与 cookie 值冲突）。
+    /// http-header-fields 里的 UA 会 400）；其余全部头都通过
+    /// `http-header-fields` 转发。
+    ///
+    /// 关键：`http-header-fields` 用 `MPV_FORMAT_NODE` 的字符串数组设置，而
+    /// 不是字符串选项。字符串选项按逗号分隔并对 `\,` 做转义——任何头值一旦
+    /// 含逗号（UC 的签名 Referer）就会被截断、`Cookie` 整条丢失；而以反斜杠
+    /// 结尾的值（UC Referer 也如此）会把后面的字段吞进上一个值。Node 数组
+    /// 绕过该解析，逐字段原样下发（已在线上头验证）。
     public func applyHTTPHeaders(_ headers: [String: String]) {
+        guard let handle else { return }
         var fields: [String] = []
-        for key in ["Referer", "User-Agent", "Cookie", "Authorization", "Origin",
-                    "Accept", "Accept-Language"] {
-            if let value = headers[key] ?? headers[key.lowercased()] {
-                if key == "User-Agent" {
-                    setOptionString("user-agent", value)
-                } else {
-                    fields.append("\(key): \(value)")
+        for (rawKey, rawValue) in headers.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
+            let name = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !name.contains(":") else { continue }
+            // Header values must stay on a single line.
+            let value = rawValue
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+            if name.caseInsensitiveCompare("User-Agent") == .orderedSame {
+                setOptionString("user-agent", value)
+            } else {
+                fields.append("\(name): \(value)")
+            }
+        }
+        let cStrings: [UnsafeMutablePointer<CChar>] = fields.map { strdup($0)! }
+        defer { cStrings.forEach { free($0) } }
+        var nodes: [mpv_node] = cStrings.map { pointer in
+            var node = mpv_node()
+            node.format = MPV_FORMAT_STRING
+            node.u.string = pointer
+            return node
+        }
+        nodes.withUnsafeMutableBufferPointer { buffer in
+            var list = mpv_node_list()
+            list.num = Int32(buffer.count)
+            list.values = buffer.baseAddress
+            var node = mpv_node()
+            node.format = MPV_FORMAT_NODE_ARRAY
+            withUnsafeMutablePointer(to: &list) { listPointer in
+                node.u.list = listPointer
+                "http-header-fields".withCString { cName in
+                    _ = mpv_set_option(handle, cName, MPV_FORMAT_NODE, &node)
                 }
             }
         }
-        guard !fields.isEmpty else { return }
-        setOptionString("http-header-fields", fields.joined(separator: "\n"))
     }
 
     /// 恢复播放。mpv 没有 `play` 命令（`mpv_command("play")` 返回
