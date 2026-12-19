@@ -4,7 +4,7 @@
 为 Apple 平台（macOS / iOS / tvOS）应用提供开箱即用的 mpv 播放内核，无需自行编译 ffmpeg/mpv。
 
 > **仓库已公开。** Release 资产免鉴权下载：
-> `https://github.com/lonelyice521/mpv-core/releases/download/v0.1.0/mpv-core.xcframework.zip`
+> `https://github.com/lonelyice521/mpv-core/releases/download/v0.1.1/mpv-core.xcframework.zip`
 > 快速接入示例工程见 [`examples/ios-quickstart/`](examples/ios-quickstart)——`xcodegen generate` 后打开即跑。
 
 ## 平台支持
@@ -144,8 +144,8 @@ player.play()
 ```swift
 .binaryTarget(
     name: "mpv-core",
-    url: "https://github.com/lonelyice521/mpv-core/releases/download/v0.1.0/mpv-core.xcframework.zip",
-    checksum: "6a59a786ed51bc27b9245ffeaee33ee28d7b0d7af34c7d040f90d9e8cd9c0081"
+    url: "https://github.com/lonelyice521/mpv-core/releases/download/v0.1.1/mpv-core.xcframework.zip",
+    checksum: "e730536e29380b66d9dfea31975f0654de769a73cdec3a456be1ebc0cad76699"
 )
 ```
 
