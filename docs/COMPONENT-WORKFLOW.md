@@ -85,7 +85,7 @@ git checkout <新版本tag或commit>
 # 若有定制 patch（如 mpv 的 apple-tv commit），rebase 回去：
 #   git rebase --onto <新版本> <旧基线> <定制分支>
 ```
-**⚠️ mpv/FFmpeg/libdovi 有本地定制 commit**（见 §5 风险），升级前必须先备份/推 fork。
+**⚠️ mpv/FFmpeg/libdovi 有本地定制 commit**（见 §5），升级 mpv 前先从 fork 的 `apple-tv` 分支 rebase 或用 `docs/mpv-patches/` 兜底。
 
 ### ② 重建该组件的 prefix
 ```bash
@@ -199,24 +199,31 @@ player.play()
 
 ---
 
-## 5. ⚠️ 关键风险：定制 commit 只在本地
+## 5. ⚠️ 关键风险：定制 commit（已备份到 fork）
 
-`deps/` 在 `.gitignore` 里，**mpv 的 4 个 Apple 平台定制 commit 只存在于本地工作区**，
-没推任何 fork：
+`deps/` 在 `.gitignore` 里，**mpv 的 3 个 Apple 平台定制 commit 只在本地工作区 + fork 分支**：
 
 ```
 6bdad7e feat(apple-tv): HDR10 passthrough via preferred_csp display colour space
 c6d05b9 fix(apple-tv): detect host drawableSize changes in control(), trigger VO_EVENT_RESIZE
 d2bee03 feat(vulkan): add apple-tv rendering context for iOS/tvOS
-9880c3f vo_gpu_next/context: swap OpenGL buffers through libplacebo  ← upstream
+9880c3f vo_gpu_next/context: swap OpenGL buffers through libplacebo  ← upstream 基线
 ```
 
 前 3 个是 mpv-core 加的（Apple 渲染/HDR10/resize），**丢了 iOS/tvOS 就渲染不出来**。
 FFmpeg/libdovi 目前无定制（纯 upstream commit）。
 
-**升级 mpv 前必须**：先把这 3 个定制 commit 推到一个 fork（如
-`github.com/<you>/mpv` 的 `apple-tv` 分支），否则 `git checkout` 新版本会丢。
-建议把这条写进升级 checklist 第一条。
+**✅ 已备份**：fork `github.com/lonelyice521/mpv` 的 `apple-tv` 分支（含全部 3 个定制
+commit，基线 9880c3f）。升级 mpv 时从该分支 rebase，或 `git am docs/mpv-patches/000*.patch`。
+本地 `deps/mpv` 也加了 `fork` remote（无 token，需推时临时带）。
+
+**升级 mpv 的标准动作**：
+```bash
+cd deps/mpv
+git fetch fork
+git checkout -b apple-tv-<新版本> fork/apple-tv   # 或 checkout 新 upstream tag 后 rebase
+# 若 upstream 大改导致冲突，逐 commit resolve；patch 文件在 docs/mpv-patches/ 兜底
+```
 
 ---
 
@@ -252,7 +259,7 @@ git tag -a v0.1.x -m "<变更摘要>" && git push && git push --tags
 │     → 发版只需打 tag（源码包用户自动拿到）
 ├── 要升某个 C 组件（mpv/FFmpeg/libplacebo/…）
 │     → 走 §3 六步：更新源码 → 重建 prefix → 重打 xcframework → 验证 → SBOM → 发版
-│     → 升 mpv 先做 §5 的 fork 备份
+│     → 升 mpv 先从 fork/apple-tv rebase（§5），patch 兜底
 ├── 只修二进制元数据（如 min OS、签名）
 │     → 改对应 dylib（vtool/codesign）→ 重打 zip → 发版
 └── 换 Xcode SDK 版本

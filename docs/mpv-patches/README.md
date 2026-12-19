@@ -19,9 +19,14 @@ git am ../../docs/mpv-patches/000*.patch   # 重新应用定制
 # 若冲突，逐个 resolve 后 git am --continue
 ```
 
-## 更稳妥：推 fork
-建议把 deps/mpv 推到一个 fork 的 `apple-tv` 分支，升级时 rebase 而不是 am：
+## 更稳妥：fork 已建好
+
+fork `github.com/lonelyice521/mpv` 的 `apple-tv` 分支已含全部 3 个定制 commit（基线 9880c3f）。
+升级时从该分支 rebase，而不是 am：
 ```bash
-git remote add fork https://github.com/<you>/mpv
-git push fork HEAD:apple-tv
+cd deps/mpv
+git remote add fork https://github.com/lonelyice521/mpv   # 本地已加（无 token）
+git fetch fork
+git checkout -b apple-tv-<新版本> fork/apple-tv
+# 或 checkout 新 upstream tag 后：git rebase --onto <新版本> 9880c3f apple-tv
 ```
