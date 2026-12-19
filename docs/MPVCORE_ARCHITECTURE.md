@@ -30,6 +30,20 @@ mpv-core/
 - libplacebo `v7.419.0`（API v419）
 - MoltenVK `1.4.3`（Vulkan ICD，api_version 1.4.0）
 
+**平台支持矩阵**（2026-12-19 真机验证）：
+
+| 平台 | slice | 状态 | 验证 |
+|---|---|---|---|
+| tvOS 真机 | `tvos-arm64` | ✅ 生产可用 | vidplay tv 在用，HDR10 直通已验证 |
+| iOS 真机 | `ios-arm64` | ✅ 已验证 | iPhone 15 Pro Max（A17 Pro）渲染测试全过 |
+| iOS 模拟器 | `ios-arm64-simulator` | ✅ 已打包 | macOS 本机 MoltenVK |
+| tvOS 模拟器 | `tvos-arm64-simulator` | ✅ 已打包 | macOS 本机 MoltenVK |
+| macOS | `macos-arm64` | 未打包 | 需先跑 `build-deps.sh` 建 macOS host prefix |
+
+> iOS 与 tvOS 共用同一套 `apple-tv` gpu context / MoltenVK 渲染链，MPVCore Swift 包平台无关
+> （`Package.swift` platforms 含 iOS 15+）。iOS 与 tvOS 的差异只在 app 侧渲染视图的 HDR
+> headroom 设置（tvOS 26+ 才有，见 §5.4）；渲染、解码、进度、轨道 API 完全一致。
+
 ---
 
 ## 2. 架构分层
@@ -157,11 +171,23 @@ MoltenVK（Vulkan ICD）把 Vulkan 调用转译成 Metal，呈现到 CAMetalLaye
 }
 ```
 app 嵌入 framework 后，loader 通过 `VK_LAYER_PATH`/framework 资源找到它。**别删这个 json**。
+**iOS/tvOS app 侧**：loader 在 Apple 平台扫 `<App>.app/vulkan/icd.d/*.json`（flat bundle 的
+Resources 目录即 app 根）。宿主 app 需在 postBuildScript 里把 framework 根的 manifest 拷到
+`<App>.app/vulkan/icd.d/` 并把 `library_path` 改写成相对 app 根的路径
+（`../../Frameworks/mpv.framework/libMoltenVK.<ver>.dylib`）。vidplay tv 工程与
+`tests/ios-scene-host/project.yml` 都有这段脚本，照抄即可。
+**调试**：`VK_DRIVER_FILES=/abs/path/MoltenVK_icd.json` 可强制 loader 只读该 manifest
+（绕过搜索路径）；`VULKAN_LOADER_DEBUG=driver` 打印 ICD 加载过程。
 
-### 5.3 dylib 必须签名（ad-hoc 即可）
-**坑**：未签名的 dylib 在真机/新版 dyld 下报 `code signature invalid` 或被拒加载。
-**解法**：打包脚本对 framework 内全部 dylib 做 ad-hoc 签名（`codesign -s -`）。
-tv 工程另有 postBuildScript 处理 team-certificate 重签（见 docs/PLAN.md 提到的 dyld 签名要求）。
+### 5.3 dylib 必须用 team 证书签名（ad-hoc 不够）
+**坑**：真机 dyld 要求**每个加载的 Mach-O** 都带有效 team-certificate 签名——ad-hoc 或缺签
+都会被拒（`code signature invalid` / `missing code signature`）。mpv.framework 是 flat framework，
+根目录内嵌 ~39 个依赖 dylib；Xcode 的 embed+sign 阶段**只签 framework 主二进制**，不签这些内嵌
+dylib，于是真机一加载就崩。
+**解法**：宿主 app 加 postBuildScript，对 `Frameworks/mpv.framework/*.dylib` 逐个
+`codesign --force --sign "<team cert>"`，再重签 framework 本身（sealed resources 变了）。
+打包脚本里的 ad-hoc 签名只是本地占位，**真机分发前必须被 team 证书重签覆盖**。
+vidplay tv 工程与 `tests/ios-scene-host/project.yml` 都有这段脚本（IDENTITY 换成自己的证书）。
 
 ### 5.4 HDR10 直通（tvOS 26+，方案 A）
 tvOS 上 HDR 不是默认点亮的，需要一条「display_csp 协商」链路：
@@ -240,13 +266,32 @@ UA 走专用 `user-agent` option，其余 headers 走 `http-header-fields`（换
 
 > 逐方法迁移对照（KSPlayer/MPVPlaybackController → MPVCore）见 [MIDTV_INTEGRATION.md](MIDTV_INTEGRATION.md)。
 
+### iOS 接入差异（相对 tvOS）
+
+MPVCore 包与渲染链 iOS/tvOS 完全一致，差异只在 app 侧三点：
+
+1. **渲染视图无 HDR headroom**：`MPVCoreMetalView` 的 tvOS 版在 tvOS 26+ 设
+   `preferredDynamicRange=.high` + `contentsHeadroom=5.0`；iOS 版不设（iPhone 的 HDR 呈现
+   走另一套，且 MPVCore 的 HDR 直通协商 `apple_tv_preferred_csp` 只在 tvOS 26+ 返回 HDR10
+   csp，iOS 一律走 SDR tone-map，安全）。最小 iOS 渲染视图见
+   `tests/ios-scene-host/Sources/MPVCoreMetalView.swift`。
+2. **Scene Lifecycle**：iOS 26+ 强制 `UIApplicationSceneManifest`（否则启动 SIGTRAP），
+   测试宿主 `SceneDelegate.swift` 是最小样板。
+3. **postBuildScript 同款**：dylib team 证书重签 + ICD manifest 拷贝（§5.2/§5.3），
+   `tests/ios-scene-host/project.yml` 是可直接照抄的 iOS 版。
+
+> iOS 真机验证记录（2026-12-19，iPhone 15 Pro Max / iOS 27.2 / A17 Pro）：headless API 7/7；
+> 真实渲染 `vo-configured=true`、playhead 推进、MoltenVK 驱动 A17 Pro GPU、swapchain 430x932
+> 创建成功。**结论：MPVCore 平台无关，iOS 可直接复用，可交付其他 Apple 开发者。**
+
 ---
 
 ## 7. 发布清单（checklist）
 
-- [ ] `./scripts/build-xcframework.sh all` 产出目标平台 slice（当前 dist 含 3 个：ios-arm64-simulator / tvos-arm64 / tvos-arm64-simulator），`dist/mpv-core.xcframework` 完整。
+- [ ] `./scripts/build-xcframework.sh all` 产出目标平台 slice（当前 dist 含 4 个：ios-arm64 / ios-arm64-simulator / tvos-arm64 / tvos-arm64-simulator），`dist/mpv-core.xcframework` 完整。
 - [ ] 每个 slice 的 framework 根有 `MoltenVK_icd.json`，且 `library_path` 指向实际 dylib 名。
-- [ ] 全部内嵌 dylib 已 ad-hoc 签名（`codesign -dv` 验证）。
+- [ ] 全部内嵌 dylib 已用 **team 证书**重签（postBuildScript，§5.3；打包脚本的 ad-hoc 只是占位）。
+- [ ] 宿主 app 的 postBuildScript 把 ICD manifest 拷到 `<App>.app/vulkan/icd.d/` 并改写 `library_path`（§5.2）。
 - [ ] `otool -L` 抽查：依赖全为 `@loader_path/...`，无绝对路径、无系统外 dylib。
 - [ ] 真机冒烟：播放本地 + 网络 URL（带 headers）、暂停/seek/倍速、音轨/字幕切换、EOF 回调。
 - [ ] tvOS 真机：HDR10 直通点亮（§5.4 序列）、SDR 正常、回退兜底可用。
