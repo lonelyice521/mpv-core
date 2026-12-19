@@ -3,6 +3,10 @@
 预编译的 [libmpv](https://github.com/mpv-player/mpv) 静态库 + Swift 封装，通过 XCFramework 分发。
 为 Apple 平台（macOS / iOS / tvOS）应用提供开箱即用的 mpv 播放内核，无需自行编译 ffmpeg/mpv。
 
+> **仓库已公开。** Release 资产免鉴权下载：
+> `https://github.com/lonelyice521/mpv-core/releases/download/v0.1.0/mpv-core.xcframework.zip`
+> 快速接入示例工程见 [`examples/ios-quickstart/`](examples/ios-quickstart)——`xcodegen generate` 后打开即跑。
+
 ## 平台支持
 
 | 平台 | 架构 | 状态 | 验证 |
