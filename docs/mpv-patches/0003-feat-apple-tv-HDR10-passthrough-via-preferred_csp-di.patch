@@ -1,0 +1,181 @@
+From 6bdad7ec014aa76eaadfe8fa4122848c96989b03 Mon Sep 17 00:00:00 2001
+From: wells <wells@MacBook-Pro.local>
+Date: Fri, 18 Dec 2026 23:55:16 +0800
+Subject: [PATCH 3/3] feat(apple-tv): HDR10 passthrough via preferred_csp
+ display colour space
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+preferred_csp() reports the attached display as HDR10 (BT.2020 + PQ, 1000 nit
+peak) when the MoltenVK swapchain advertises an ST2084 surface format, the layer
+is attached, and the current video transfer is PQ/HLG (tvOS 26+). vo_gpu_next
+then sees a known display colour space and (with --target-colorspace-hint=auto)
+hints HDR10 to the swapchain so libplacebo's pick_surf_format() prefers the
+ST2084 configuration over sRGB — output stays HDR (TV tone-maps) instead of being
+mapped down to SDR. SDR sources and tvOS < 26 (or MPV_APPLE_TV_HDR_FALLBACK set)
+return an unknown colour space so mpv falls back to SDR target-peak tuning.
+apple_tv_probe_hdr10() caches vkGetPhysicalDeviceSurfaceFormatsKHR ST2084 support.
+---
+ video/out/vulkan/context_apple_tv.m | 109 ++++++++++++++++++++++++++++
+ 1 file changed, 109 insertions(+)
+
+diff --git a/video/out/vulkan/context_apple_tv.m b/video/out/vulkan/context_apple_tv.m
+index 3268baa..b581af0 100644
+--- a/video/out/vulkan/context_apple_tv.m
++++ b/video/out/vulkan/context_apple_tv.m
+@@ -29,6 +29,18 @@
+ // so vo_gpu_next recomputes the video placement (resize(vo)). The app may
+ // also ask for a reconfig through VOCTRL_EXTERNAL_RESIZE, which reads the
+ // layer's current drawable size in apple_tv_reconfig.
++//
++// HDR10 passthrough: for HDR10 (PQ) sources on a system that supports the
++// layer's dynamic-range controls (tvOS 26+), preferred_csp() reports the
++// attached display as HDR10 (BT.2020 + PQ, 1000 nit peak) when the MoltenVK
++// swapchain advertises an ST2084 surface format. vo_gpu_next then sees a
++// known display colour space and (with --target-colorspace-hint=auto) hints
++// HDR10 to the swapchain: libplacebo's pick_surf_format() prefers the ST2084
++// surface configuration over sRGB, so the output stays HDR (the TV does its
++// own tone mapping) instead of being tone-mapped down to SDR. SDR sources
++// keep returning an unknown colour space (the previous SDR path), and when
++// ST2084 is unavailable (or tvOS < 26) the unknown colour space is returned
++// as well so mpv falls back to the SDR target-peak tuning on its own.
+ 
+ #import <QuartzCore/QuartzCore.h>
+ 
+@@ -37,9 +49,11 @@
+ #include "config.h"
+ 
+ #include <stdint.h>
++#include <stdlib.h>
+ #include <vulkan/vulkan.h>
+ 
+ #include "video/out/gpu/context.h"
++#include "video/mp_image.h"
+ 
+ #include "common.h"
+ #include "context.h"
+@@ -52,6 +66,8 @@
+     // re-resizing every frame if the swapchain reports a clamped size).
+     int last_w;
+     int last_h;
++    // -1 = not probed yet, 0 = no HDR10 surface format, 1 = ST2084 available.
++    int hdr10_supported;
+ };
+ 
+ static void apple_tv_uninit(struct ra_ctx *ctx)
+@@ -89,11 +105,103 @@ static bool apple_tv_check_visible(struct ra_ctx *ctx)
+     return true;
+ }
+ 
++// Does the MoltenVK swapchain offer an HDR10 (ST2084) surface colour space?
++// This is the same format list libplacebo scores in pick_surf_format(), so if
++// ST2084 is missing an HDR colour-space hint could not select an HDR
++// swapchain, and reporting an HDR display would make mpv tone-map to HDR
++// target while still presenting through an SDR swapchain.
++static bool apple_tv_probe_hdr10(struct priv *p)
++{
++    if (p->hdr10_supported >= 0)
++        return p->hdr10_supported;
++    p->hdr10_supported = 0;
++
++    pl_vulkan vk = p->vk.vulkan;
++    if (!vk || !vk->get_proc_addr || !p->vk.surface)
++        return false;
++
++    PFN_vkGetPhysicalDeviceSurfaceFormatsKHR get_formats =
++        (PFN_vkGetPhysicalDeviceSurfaceFormatsKHR)vk->get_proc_addr(
++            vk->instance, "vkGetPhysicalDeviceSurfaceFormatsKHR");
++    if (!get_formats)
++        return false;
++
++    uint32_t count = 0;
++    if (get_formats(vk->phys_device, p->vk.surface, &count, NULL) != VK_SUCCESS ||
++        count == 0)
++        return false;
++    VkSurfaceFormatKHR *formats = talloc_array(p, VkSurfaceFormatKHR, count);
++    if (get_formats(vk->phys_device, p->vk.surface, &count, formats) != VK_SUCCESS) {
++        talloc_free(formats);
++        return false;
++    }
++    for (uint32_t i = 0; i < count; i++) {
++        if (formats[i].colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) {
++            p->hdr10_supported = 1;
++            break;
++        }
++    }
++    talloc_free(formats);
++    return p->hdr10_supported;
++}
++
++// Preferred device colour space reported to vo_gpu_next (ra_swapchain_fns
++// .target_csp). Returning HDR10 makes `target_unknown` false, which with
++// --target-colorspace-hint=auto enables the colour-space hint: libplacebo
++// picks the HDR10 surface configuration and the renderer targets the HDR
++// display peak (1000 nits) instead of SDR, and mpv skips tone mapping to SDR
++// for HDR10 sources. Also depends on the layer's dynamic-range control
++// (preferredDynamicRange = .high in MPVCoreMetalView, tvOS 26+), without
++// which the system has no way to request HDR output.
++static pl_color_space_t apple_tv_preferred_csp(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    if (!p->layer || !apple_tv_probe_hdr10(p))
++        return (pl_color_space_t){0};
++
++    // Runtime fallback: the host sets MPV_APPLE_TV_HDR_FALLBACK after a swapchain
++    // failure, so the display is reported as unknown again (plain SDR path).
++    if (getenv("MPV_APPLE_TV_HDR_FALLBACK"))
++        return (pl_color_space_t){0};
++
++    /* tvOS 26+: the host can request HDR via the layer's dynamic range. */
++    if (@available(tvOS 26.0, *)) {
++        // supported
++    } else {
++        return (pl_color_space_t){0};
++    }
++
++    // Only HDR sources get the HDR display report. SDR sources keep the
++    // previous SDR path (unknown display colour space, target-peak tuning).
++    struct mp_image_params params = vo_get_current_params(ctx->vo);
++    if (!pl_color_transfer_is_hdr(params.color.transfer))
++        return (pl_color_space_t){0};
++
++    // Generic HDR10 display: BT.2020 primaries, PQ transfer, 1000 nits peak.
++    return (pl_color_space_t){
++        .primaries = PL_COLOR_PRIM_BT_2020,
++        .transfer  = PL_COLOR_TRC_PQ,
++        .hdr = {
++            .prim = {
++                .red   = {0.708,  0.292},
++                .green = {0.170,  0.797},
++                .blue  = {0.131,  0.046},
++                .white = {0.3127, 0.3290},
++            },
++            .min_luma = 0.005f,
++            .max_luma = 1000.0f,
++            .max_cll  = 1000.0f,
++            .max_fall = 0.0f,
++        },
++    };
++}
++
+ static bool apple_tv_init(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv = talloc_zero(ctx, struct priv);
+     struct mpvk_ctx *vk = &p->vk;
+     int msgl = ctx->opts.probing ? MSGL_V : MSGL_ERR;
++    p->hdr10_supported = -1;
+ 
+     int64_t wid = ctx->vo->opts->WinID;
+     if (wid == 0) {
+@@ -118,6 +226,7 @@ static bool apple_tv_init(struct ra_ctx *ctx)
+         .get_vsync = apple_tv_get_vsync,
+         .color_depth = apple_tv_color_depth,
+         .check_visible = apple_tv_check_visible,
++        .preferred_csp = apple_tv_preferred_csp,
+     };
+ 
+     VkInstance inst = vk->vkinst->instance;
+-- 
+2.54.0 (Apple Git-157)
+

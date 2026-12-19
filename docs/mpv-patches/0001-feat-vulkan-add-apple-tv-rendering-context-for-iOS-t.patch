@@ -1,0 +1,266 @@
+From d2bee033e5b68c443b98206df1641e530d35a809 Mon Sep 17 00:00:00 2001
+From: wells <wells@MacBook-Pro.local>
+Date: Thu, 17 Dec 2026 22:20:35 +0800
+Subject: [PATCH 1/3] feat(vulkan): add apple-tv rendering context for iOS/tvOS
+
+Port of the macOS macvk context (context_mac.m) to iOS/tvOS. Unlike the
+macOS context, which owns the CAMetalLayer via NSApplication + MacCommon,
+this context is host-driven: the embedding application creates the
+CAMetalLayer, passes its pointer through the 'wid' option, and owns its
+lifetime. mpv renders into it via MoltenVK's VK_EXT_metal_surface and
+presents with VK_PRESENT_MODE_FIFO_KHR.
+
+- New video/out/vulkan/context_apple_tv.m (ra_ctx_vulkan_apple_tv,
+  gpu-context=apple-tv). Resizing is host-driven: the app updates the
+  layer and the VO reconfig path reads layer.drawableSize (falling back
+  to frame.size) via ra_vk_ctx_resize.
+- video/out/gpu/context.c: register the context in contexts[] behind
+  HAVE_APPLE_TV_VK.
+- meson.build: add the apple-tv-vk feature (enabled for ios/tvos host
+  systems when vulkan is enabled) and compile context_apple_tv.m.
+
+This makes gpu-next + MoltenVK actually reachable on iOS/tvOS; before
+this change the cross-built libmpv had no usable gpu-context there
+(only the always-failing dummy and VK_KHR_display, which MoltenVK does
+not support), so gpu-next could never initialize a rendering context.
+---
+ meson.build                         |  10 +-
+ video/out/gpu/context.c             |   4 +
+ video/out/vulkan/context_apple_tv.m | 175 ++++++++++++++++++++++++++++
+ 3 files changed, 188 insertions(+), 1 deletion(-)
+ create mode 100644 video/out/vulkan/context_apple_tv.m
+
+diff --git a/meson.build b/meson.build
+index 656d156..dbfb155 100644
+--- a/meson.build
++++ b/meson.build
+@@ -328,7 +328,7 @@ if cc.get_id() == 'gcc'
+     flags +='-Wno-unused-result'
+ endif
+ 
+-darwin = host_machine.system() == 'darwin'
++darwin = host_machine.system() in ['darwin', 'ios', 'tvos', 'iossimulator', 'tvossimulator']
+ win32 = host_machine.system() == 'cygwin' or host_machine.system() == 'windows'
+ posix = not win32
+ 
+@@ -1378,6 +1378,14 @@ if features['vulkan'] and features['x11']
+      sources += files('video/out/vulkan/context_xlib.c')
+ endif
+ 
++# Apple TV / iOS: Vulkan via MoltenVK into an external CAMetalLayer (wid).
++# Gated on the tvOS/iOS host system so it is only built for those targets.
++apple_tv_vk = host_machine.system() in ['ios', 'tvos', 'iossimulator', 'tvossimulator']
++features += {'apple-tv-vk': apple_tv_vk and features['vulkan']}
++if features['apple-tv-vk']
++    sources += files('video/out/vulkan/context_apple_tv.m')
++endif
++
+ features += {'vk-khr-display': vulkan.type_name() == 'internal' or
+                                cc.has_function('vkCreateDisplayPlaneSurfaceKHR', prefix: '#include <vulkan/vulkan_core.h>',
+                                                dependencies: [vulkan])}
+diff --git a/video/out/gpu/context.c b/video/out/gpu/context.c
+index 60c0641..5a14332 100644
+--- a/video/out/gpu/context.c
++++ b/video/out/gpu/context.c
+@@ -50,6 +50,7 @@ extern const struct ra_ctx_fns ra_ctx_vulkan_xlib;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_android;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_display;
+ extern const struct ra_ctx_fns ra_ctx_vulkan_mac;
++extern const struct ra_ctx_fns ra_ctx_vulkan_apple_tv;
+ 
+ /* Direct3D 11 */
+ extern const struct ra_ctx_fns ra_ctx_d3d11;
+@@ -96,6 +97,9 @@ static const struct ra_ctx_fns *const contexts[] = {
+ #if HAVE_COCOA && HAVE_SWIFT
+     &ra_ctx_vulkan_mac,
+ #endif
++#if HAVE_APPLE_TV_VK
++    &ra_ctx_vulkan_apple_tv,
++#endif
+ #endif
+ 
+ // OpenGL contexts:
+diff --git a/video/out/vulkan/context_apple_tv.m b/video/out/vulkan/context_apple_tv.m
+new file mode 100644
+index 0000000..78ec188
+--- /dev/null
++++ b/video/out/vulkan/context_apple_tv.m
+@@ -0,0 +1,175 @@
++/*
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++// Apple TV / iOS rendering context: Vulkan via MoltenVK into an external
++// CAMetalLayer handed in through `wid`.
++//
++// Unlike context_mac.m (macOS, NSApplication + MacCommon-owned layer), this
++// context is host-driven: the embedding application creates the CAMetalLayer,
++// passes its pointer as `wid`, and owns its lifetime. mpv only renders into
++// it and presents via MoltenVK's VK_EXT_metal_surface.
++//
++// Resizing is driven by the host: the app calls the VOCTRL_EXTERNAL_RESIZE
++// path (vo_gpu_next reconfig -> resize) after updating the layer, and
++// apple_tv_reconfig reads the layer's current drawable size.
++
++#import <QuartzCore/QuartzCore.h>
++
++#define VK_USE_PLATFORM_METAL_EXT 1
++
++#include "config.h"
++
++#include <stdint.h>
++#include <vulkan/vulkan.h>
++
++#include "video/out/gpu/context.h"
++
++#include "common.h"
++#include "context.h"
++#include "utils.h"
++
++struct priv {
++    struct mpvk_ctx vk;
++    CAMetalLayer *layer;
++};
++
++static void apple_tv_uninit(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++
++    ra_vk_ctx_uninit(ctx);
++    mpvk_uninit(&p->vk);
++}
++
++static void apple_tv_swap_buffers(struct ra_ctx *ctx)
++{
++    // MoltenVK presents the drawable on vkQueuePresentKHR internally;
++    // there is no separate platform swap call.
++}
++
++static void apple_tv_get_vsync(struct ra_ctx *ctx, struct vo_vsync_info *info)
++{
++    info->vsync_duration = -1;
++    info->skipped_vsyncs = -1;
++}
++
++static int apple_tv_color_depth(struct ra_ctx *ctx)
++{
++    return 0;
++}
++
++static bool apple_tv_check_visible(struct ra_ctx *ctx)
++{
++    return true;
++}
++
++static bool apple_tv_init(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv = talloc_zero(ctx, struct priv);
++    struct mpvk_ctx *vk = &p->vk;
++    int msgl = ctx->opts.probing ? MSGL_V : MSGL_ERR;
++
++    int64_t wid = ctx->vo->opts->WinID;
++    if (wid == 0) {
++        MP_ERR(ctx, "Failed to initialize apple-tv context: no CAMetalLayer "
++                    "passed via wid.\n");
++        goto error;
++    }
++    p->layer = (CAMetalLayer *)(intptr_t)wid;
++
++    if (!mpvk_init(vk, ctx, VK_EXT_METAL_SURFACE_EXTENSION_NAME))
++        goto error;
++
++    VkMetalSurfaceCreateInfoEXT layer_info = {
++        .sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
++        .pNext = NULL,
++        .flags = 0,
++        .pLayer = p->layer,
++    };
++
++    struct ra_ctx_params params = {
++        .swap_buffers = apple_tv_swap_buffers,
++        .get_vsync = apple_tv_get_vsync,
++        .color_depth = apple_tv_color_depth,
++        .check_visible = apple_tv_check_visible,
++    };
++
++    VkInstance inst = vk->vkinst->instance;
++    mp_assert(vk->vkinst->get_proc_addr);
++    PFN_vkCreateMetalSurfaceEXT pCreateMetalSurfaceEXT = (PFN_vkCreateMetalSurfaceEXT)
++        vk->vkinst->get_proc_addr(inst, "vkCreateMetalSurfaceEXT");
++    if (!pCreateMetalSurfaceEXT) {
++        MP_MSG(ctx, msgl, "Failed to load vkCreateMetalSurfaceEXT\n");
++        goto error;
++    }
++
++    VkResult res = pCreateMetalSurfaceEXT(inst, &layer_info, NULL, &vk->surface);
++    if (res != VK_SUCCESS) {
++        MP_MSG(ctx, msgl, "Failed creating Metal surface (result=%d)\n", res);
++        goto error;
++    }
++
++    if (!ra_vk_ctx_init(ctx, vk, params, VK_PRESENT_MODE_FIFO_KHR))
++        goto error;
++
++    return true;
++error:
++    return false;
++}
++
++static bool apple_tv_reconfig(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    if (!p->layer)
++        return false;
++
++    // drawableSize is set by the host (bounds * contentScaleFactor). Fall
++    // back to the frame size if the host has not configured it yet.
++    CGSize size = p->layer.drawableSize;
++    if (size.width <= 0 || size.height <= 0) {
++        size = p->layer.frame.size;
++    }
++    if (size.width <= 0 || size.height <= 0) {
++        return false;
++    }
++
++    return ra_vk_ctx_resize(ctx, (int)size.width, (int)size.height);
++}
++
++static int apple_tv_control(struct ra_ctx *ctx, int *events, int request, void *arg)
++{
++    if (request == VOCTRL_UPDATE_RENDER_OPTS) {
++        // Nothing host-side to update; the layer is owned by the app.
++        return VO_TRUE;
++    }
++    return VO_NOTIMPL;
++}
++
++static void apple_tv_update_render_opts(struct ra_ctx *ctx)
++{
++}
++
++const struct ra_ctx_fns ra_ctx_vulkan_apple_tv = {
++    .type               = "vulkan",
++    .name               = "apple-tv",
++    .description        = "Apple TV/iOS/Vulkan (via Metal)",
++    .reconfig           = apple_tv_reconfig,
++    .control            = apple_tv_control,
++    .update_render_opts = apple_tv_update_render_opts,
++    .init               = apple_tv_init,
++    .uninit             = apple_tv_uninit,
++};
+-- 
+2.54.0 (Apple Git-157)
+

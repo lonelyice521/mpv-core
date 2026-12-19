@@ -1,0 +1,27 @@
+# mpv Apple 平台定制 patch
+
+这 3 个 patch 是 mpv-core 对 upstream mpv 的定制（iOS/tvOS 渲染支持），
+**只存在于本地 deps/mpv 工作区**（deps/ 被 gitignore）。导出成 patch 入库防丢。
+
+| patch | 作用 |
+|-------|------|
+| 0001 | feat(vulkan): apple-tv rendering context for iOS/tvOS（Vulkan VO 上下文） |
+| 0002 | fix(apple-tv): detect host drawableSize changes → VO_EVENT_RESIZE（旋转/黑屏修复） |
+| 0003 | feat(apple-tv): HDR10 passthrough via preferred_csp（HDR10 直通） |
+
+基线：upstream mpv commit `9880c3f`（vo_gpu_next/context: swap OpenGL buffers through libplacebo）。
+
+## 升级 mpv 时怎么用
+```bash
+cd deps/mpv
+git fetch origin && git checkout <新版本>
+git am ../../docs/mpv-patches/000*.patch   # 重新应用定制
+# 若冲突，逐个 resolve 后 git am --continue
+```
+
+## 更稳妥：推 fork
+建议把 deps/mpv 推到一个 fork 的 `apple-tv` 分支，升级时 rebase 而不是 am：
+```bash
+git remote add fork https://github.com/<you>/mpv
+git push fork HEAD:apple-tv
+```
