@@ -74,6 +74,12 @@ public struct MPVConfiguration: Sendable {
     public var cacheUnlinkFiles: Bool = false
     /// 缓冲暂停等待秒数。默认 3。写入 `cache-pause-wait`。
     public var cachePauseWait: Int = 3
+    /// 前瞻预读时长上限（秒）。nil 表示用 mpv 默认。写入 `cache-secs`。
+    public var cacheSecs: Int? = nil
+    /// 是否把未使用的回退缓存额度借给前向预读。写入 `demuxer-donate-buffer`。
+    public var demuxerDonateBuffer: Bool = false
+    /// 网络流单次读取缓冲（字节）。> 0 时写入 `stream-buffer-size`。
+    public var streamBufferSize: Int = 0
 
     // MARK: 字幕
 

@@ -88,10 +88,20 @@ public final class MPVPlayer {
         setOptionString(h, "cache", config.cacheEnabled ? "yes" : "no")
         setOptionString(h, "demuxer-max-bytes", String(config.cacheBytes))
         setOptionString(h, "demuxer-max-back-bytes", String(config.cacheBackBytes ?? config.cacheBytes / 2))
-        if let dir = config.cacheDirectory {
-            setOptionString(h, "cache-on-disk", config.cacheOnDisk ? "yes" : "no")
+        if let secs = config.cacheSecs {
+            setOptionString(h, "cache-secs", String(secs))
+        }
+        setOptionString(h, "demuxer-donate-buffer", config.demuxerDonateBuffer ? "yes" : "no")
+        if config.streamBufferSize > 0 {
+            setOptionString(h, "stream-buffer-size", String(config.streamBufferSize))
+        }
+        if let dir = config.cacheDirectory, config.cacheOnDisk {
+            setOptionString(h, "cache-on-disk", "yes")
             setOptionString(h, "demuxer-cache-unlink-files", config.cacheUnlinkFiles ? "yes" : "no")
             setOptionString(h, "demuxer-cache-dir", dir)
+        } else {
+            // 纯内存环形缓存：不写磁盘（mpv 超过 demuxer-max-bytes 自动淘汰旧数据）。
+            setOptionString(h, "cache-on-disk", "no")
         }
         setOptionString(h, "cache-pause-wait", String(config.cachePauseWait))
         // 字幕
