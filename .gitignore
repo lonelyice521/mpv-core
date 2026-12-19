@@ -30,3 +30,4 @@ DerivedData/
 docs/mpv-core-github.md
 *.token
 .env
+examples/ios-quickstart/build

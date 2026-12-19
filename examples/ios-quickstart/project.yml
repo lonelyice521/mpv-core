@@ -1,0 +1,78 @@
+name: MPVCoreQuickstart
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  MPVCore:
+    path: ../../swift/MPVCore
+targets:
+  MPVCoreQuickstart:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: MPVCore
+        product: MPVCore
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: MPVCore Quickstart
+        CFBundleName: MPVCoreQuickstart
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.mpvcore-quickstart
+        CODE_SIGN_STYLE: Automatic
+        # Set to your own Apple Development team, or clear it and let Xcode
+        # prompt for a signing identity when you open the project.
+        DEVELOPMENT_TEAM: ""
+        ENABLE_DEBUG_DYLIB: NO
+    postCompileScripts:
+      - name: "Re-sign mpv.framework embedded dylibs + Vulkan ICD manifest"
+        # Xcode's embed+sign only signs the framework's main binary. mpv.framework
+        # is a flat framework with ~39 dependency dylibs at its root. The device's
+        # dyld requires every loaded Mach-O to carry a valid team-certificate
+        # signature — ad-hoc or missing signatures are rejected. This re-signs
+        # every embedded dylib with your team cert, re-signs the framework, and
+        # copies the Vulkan ICD manifest into the app so the MoltenVK driver is
+        # discovered. Set SIGNING_IDENTITY below to your "Apple Development: …"
+        # identity (or your Distribution cert for Release).
+        script: |
+          FW="${BUILT_PRODUCTS_DIR}/${PRODUCT_NAME}.app/Frameworks/mpv.framework"
+          if [ ! -d "$FW" ]; then
+            echo "warning: mpv.framework not found at $FW, skipping dylib re-sign"
+            exit 0
+          fi
+          IDENTITY="${MPV_CORE_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning | grep "Apple Development" | head -1 | sed 's/.*"\(.*\)".*/\1/')}"
+          if [ -z "$IDENTITY" ]; then
+            echo "warning: no Apple Development identity found; set MPV_CORE_SIGNING_IDENTITY"
+            exit 0
+          fi
+          APPDIR="${BUILT_PRODUCTS_DIR}/${PRODUCT_NAME}.app"
+          MVKDYLIB="$(cd "$FW" && ls libMoltenVK.*.dylib 2>/dev/null | grep -v '\.dylib\.' | head -1)"
+          if [ -n "$MVKDYLIB" ]; then
+            mkdir -p "$APPDIR/vulkan/icd.d"
+            cat > "$APPDIR/vulkan/icd.d/MoltenVK_icd.json" <<JSON
+          {
+              "file_format_version" : "1.0.0",
+              "ICD": {
+                  "library_path" : "../../Frameworks/mpv.framework/${MVKDYLIB}",
+                  "api_version" : "1.4.0",
+                  "is_portability_driver" : true
+              }
+          }
+          JSON
+          fi
+          for f in "$FW"/*.dylib; do
+            [ -f "$f" ] || continue
+            [ -L "$f" ] && continue
+            codesign --force --sign "$IDENTITY" "$f" || exit 1
+          done
+          codesign --force --sign "$IDENTITY" "$FW" || exit 1
