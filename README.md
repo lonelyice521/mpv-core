@@ -5,13 +5,17 @@
 
 ## 平台支持
 
-| 平台 | 架构 | 状态 |
-|------|------|------|
-| macOS | arm64 | ✅ |
-| iOS | arm64 | ✅ |
-| iOS 模拟器 | arm64 | ✅ |
-| tvOS | arm64 | ✅ |
-| tvOS 模拟器 | arm64 | ✅ |
+| 平台 | 架构 | 状态 | 验证 |
+|------|------|------|------|
+| macOS | arm64 | ✅ | 本机渲染（MoltenVK） |
+| iOS 真机 | arm64 | ✅ | iPhone 15 Pro Max 真机渲染 + headless API 全过 |
+| tvOS 真机 | arm64 | ✅ | vidplay tv 生产在用，HDR10 直通已验证 |
+| iOS 模拟器 | arm64 | ✅ | macOS 本机 MoltenVK |
+| tvOS 模拟器 | arm64 | ✅ | macOS 本机 MoltenVK |
+
+> 5 个 slice 全部自包含：依赖经 `install_name_tool` 改为 `@loader_path`/`@rpath`，无绝对路径、无系统外 dylib；
+> 每个 slice 内嵌全套依赖 dylib + `MoltenVK_icd.json`（Vulkan ICD manifest）。
+> 重建方式与逐平台坑见 [docs/MPVCORE_ARCHITECTURE.md](docs/MPVCORE_ARCHITECTURE.md)。
 
 ## 格式支持矩阵
 
@@ -96,30 +100,53 @@ mpv 内核（FFmpeg 63 + libavcodec 63.31.100）开箱支持主流容器与编�
 
 ## 快速开始
 
-### Swift Package Manager
+### 方式 A · Xcode 工程（最快）
 
-```swift
-// Package.swift
-.binaryTarget(
-    name: "mpv",
-    url: "https://github.com/your-org/mpv-core/releases/download/v0.1.0/mpv-core.xcframework.zip",
-    checksum: "<sha256>"
-)
-```
+1. 把 `dist/mpv-core.xcframework` 拖入工程（**Embed & Sign**）
+2. 添加 `swift/MPVCore` 为本地 Swift Package 依赖（或直接拖入 `Sources/MPVCore` 的源文件）
+3. 在 app 的 **Build Phases → Post-Actions** 加一段脚本：对 `Frameworks/mpv.framework/*.dylib`
+   用 team 证书重签，并把 ICD manifest 拷到 `<App>.app/vulkan/icd.d/`（照抄
+   [tests/ios-scene-host/project.yml](tests/ios-scene-host/project.yml) 的 postBuildScript，
+   真机 dyld 要求每个内嵌 dylib 都有有效签名，详见
+   [docs/MPVCORE_ARCHITECTURE.md](docs/MPVCORE_ARCHITECTURE.md) §5.3）
+4. `import MPVCore`
 
 ```swift
 import MPVCore
 
-let player = try MPVPlayer(configuration: .appleStandard)
+var config = MPVConfiguration.appleStandard   // iOS/tvOS
+config.windowID = metalLayerHandle           // CAMetalLayer 指针
+let player = try MPVPlayer(configuration: config)
 try? player.loadFile("https://example.com/video.mp4")
 player.play()
 ```
 
-### Xcode 工程
+### 方式 B · 私有仓库 + Swift Package（团队/多工程复用）
 
-1. 把 `dist/mpv-core.xcframework` 拖入工程（Embed & Sign）
-2. 添加 `swift/MPVCore` 为本地 Swift Package 依赖（或直接拖入 `Sources/MPVCore` 的源文件）
-3. `import MPVCore`
+把本仓库作为依赖加进宿主工程的 Package Dependencies：
+
+```swift
+// Package.swift（宿主工程）
+.package(url: "https://github.com/lonelyice521/mpv-core.git", from: "0.1.0"),
+// 或在 Xcode 里 File → Add Package Dependencies → 输入仓库 URL
+```
+
+然后在 target 里依赖 `MPVCore` 产品（`swift/MPVCore/Package.swift` 已声明库产品 + 二进制 target）。
+
+### 方式 C · 二进制 release（跨仓库分发，MPV-KIT 式）
+
+发版时把 `dist/mpv-core.xcframework` 打成 zip 附到 GitHub Release，消费方用 `.binaryTarget` 引用：
+
+```swift
+.binaryTarget(
+    name: "mpv-core",
+    url: "https://github.com/lonelyice521/mpv-core/releases/download/<tag>/mpv-core.xcframework.zip",
+    checksum: "<该 zip 的 sha256>"
+)
+```
+
+> 完整构建（从源码重建 5 个 slice）见 [docs/MPVCORE_ARCHITECTURE.md](docs/MPVCORE_ARCHITECTURE.md) §4；
+> 组件版本基线、格式支持矩阵、真机验证记录见下文与同文档 §1。
 
 ## API 概览
 
@@ -353,15 +380,18 @@ MPVCore 不自动起线程。宿主选择一种：
 ## 构建
 
 ```bash
-# 构建 xcframework（需要 mpv 源码 + ffmpeg 构建环境）
-./build.sh
+# 1) 从源码重建全部依赖 + 5 个 slice（首次约数十分钟；逐平台细节见 docs/MPVCORE_ARCHITECTURE.md §4）
+./scripts/build-deps.sh          # macOS host 依赖（libmpv 本机版）
+./scripts/build-deps-vulkan.sh   # Vulkan 链（MoltenVK / SPIRV-Tools / glslang）
+./scripts/build-moltenvk.sh ios  # iOS 真机 MoltenVK（设备 SDK 交叉，见 §5.1）
+./scripts/build-moltenvk.sh tvos # tvOS 真机 MoltenVK
+./scripts/build-xcframework.sh all   # → dist/mpv-core.xcframework（5 slice）
 
-# 构建 Swift 包
-cd swift/MPVCore
-swift build
-
-# 测试（需要测试视频）
+# 2) 构建 / 测试 Swift 包
+cd swift/MPVCore && swift build
 MPV_TEST_VIDEO=/path/to/video.mp4 swift test
+
+# 3) iOS 真机渲染冒烟（照抄 tests/ios-scene-host）
 ```
 
 ## 目录结构

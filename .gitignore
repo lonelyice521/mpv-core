@@ -26,3 +26,7 @@ DerivedData/
 
 # Logs
 *.log
+# Secrets — never commit (contains a GitHub PAT)
+docs/mpv-core-github.md
+*.token
+.env

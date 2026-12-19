@@ -45,7 +45,7 @@ CatPlayerPlayer
 dependencies: [
     .package(path: "../../mpv-core/swift/MPVCore"),  // 本地开发
     // 或远程：
-    // .package(url: "https://github.com/your-org/mpv-core", from: "0.1.0"),
+    // .package(url: "https://github.com/lonelyice521/mpv-core", from: "0.1.0"),
 ],
 targets: [
     .target(
