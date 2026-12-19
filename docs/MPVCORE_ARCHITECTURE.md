@@ -137,7 +137,7 @@ MoltenVK（Vulkan ICD）把 Vulkan 调用转译成 Metal，呈现到 CAMetalLaye
 
 ```bash
 ./scripts/build-xcframework.sh all       # 或 macos / ios / tvos
-# → dist/mpv-core.xcframework（当前 3 个 slice：ios-arm64-simulator / tvos-arm64 / tvos-arm64-simulator；
+# → dist/mpv-core.xcframework（当前 4 个 slice：ios-arm64 / ios-arm64-simulator / tvos-arm64 / tvos-arm64-simulator；
 #   macos slice 需先跑 build-deps.sh 建 macOS host prefix）
 ```
 
