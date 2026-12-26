@@ -4,7 +4,7 @@
 为 Apple 平台（macOS / iOS / tvOS）应用提供开箱即用的 mpv 播放内核，无需自行编译 ffmpeg/mpv。
 
 > **仓库已公开。** Release 资产免鉴权下载：
-> `https://github.com/lonelyice521/mpv-core/releases/download/v0.1.1/mpv-core.xcframework.zip`
+> `https://github.com/lonelyice521/mpv-core/releases/download/v0.1.2/mpv-core.xcframework.zip`
 > 快速接入示例工程见 [`examples/ios-quickstart/`](examples/ios-quickstart)——`xcodegen generate` 后打开即跑。
 > 升级组件 / 对外接线的标准流程见 [`docs/COMPONENT-WORKFLOW.md`](docs/COMPONENT-WORKFLOW.md)。
 
@@ -146,13 +146,12 @@ player.play()
 ```swift
 .binaryTarget(
     name: "mpv-core",
-    url: "https://github.com/lonelyice521/mpv-core/releases/download/v0.1.1/mpv-core.xcframework.zip",
-    checksum: "e730536e29380b66d9dfea31975f0654de769a73cdec3a456be1ebc0cad76699"
+    url: "https://github.com/lonelyice521/mpv-core/releases/download/v0.1.2/mpv-core.xcframework.zip",
+    checksum: "378cfae5c56fbc44a7871a4e173d0588b6b0bb948b083ef8947f1b497d7c1da6"
 )
 ```
 
-> **私有仓注意**：本仓库是私有的，消费方需先 `gh auth login`（或配 `~/.netrc` / git credential），
-> SwiftPM 才能拉取 release 资产；否则 `.binaryTarget` 下载会 401/404。开源分发可把仓库转 public。
+> **私有仓注意**：本仓库已转 public，Release 资产免鉴权下载，消费方无需 `gh auth login`。
 
 > 完整构建（从源码重建 5 个 slice）见 [docs/MPVCORE_ARCHITECTURE.md](docs/MPVCORE_ARCHITECTURE.md) §4；
 > 组件版本基线、格式支持矩阵、真机验证记录见下文与同文档 §1。
