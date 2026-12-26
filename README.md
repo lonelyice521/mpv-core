@@ -444,6 +444,30 @@ mpv-core/
 └── README.md
 ```
 
+## Roadmap
+
+### v0.2.0（计划中）— MPVCore Swift SDK 通用 API 沉淀
+
+三端（iOS `1.0.19` / tvOS `1.9.17` / macOS `1.0.0`）真机落地中验证出的通用能力，
+计划沉淀进 `swift/MPVCore`，让宿主无需直接写 raw C `mpv_wait_event` 指针转换或自行处理帧生命周期：
+
+- **内存安全的 `withScreenshotRaw` API**：现有 `MPVPlayer.screenshotRaw` 写临时文件且较慢，且
+  早期版本曾因「返回持有裸指针的 `RawFrame` 前先 `mpv_free_node_contents`」在 iPad 上触发
+  use-after-free（帧 >1MB 时 `libmalloc` 立即 `vm_deallocate` → 点 PiP 必崩）。计划在 `MPVPlayer`
+  提供 `withScreenshotRaw(_ body: (RawFrame) -> T)`：闭包内保活 `mpv_node`，整帧拷贝完成后才释放，
+  从根上杜绝悬空指针。
+- **非阻塞事件消费封装**：暴露 `pollEvent() -> MPVEvent?` 辅助方法，宿主用 250ms `tick()` 非阻塞
+  `mpv_wait_event(handle, 0)` 消费 `FILE_LOADED`/`END_FILE`/`SHUTDOWN`，无需手写指针转换。
+- **Apple Silicon / 弱网配置预设**：`MPVConfiguration` 补充 `.appleWeakNetworkDefaults` /
+  `.macOSEmbedded` 推荐预设（含 `stream-lavf-o` 重连参数、`cache-secs=240`、M1 8GB
+  `swapchain-depth=2`、动态分档缓存等三端实测最优项）。
+- **集成坑点文档**：把真机踩坑沉淀进 `docs/`（iOS 后台 `ao-reload` 稳态重建、iOS PiP
+  `DisplayImmediately` 防 PTS 丢帧、macOS 全屏动画期间延迟 `drawableSize`、App Store
+  `repack-mpv-frameworks.py` 框架重打包规则）。
+
+> 这些是 Swift 封装层增强，**不改变已发布的 xcframework 二进制**；v0.1.2 的
+> `mpv-core.xcframework` 与上述 API 落地相互独立。
+
 ## License
 
 mpv 核心库基于 **LGPL-2.1+**（LGPL 构建：FFmpeg 未启用 GPL/version3/nonfree 组件，mpv `-Dgpl=false`，排除 x264/x265/libbluray/libcurl/rubberband/libzvbi）；Swift 封装层 MIT。
