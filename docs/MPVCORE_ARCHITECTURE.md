@@ -30,15 +30,15 @@ mpv-core/
 - libplacebo `v7.419.0`（API v419）
 - MoltenVK `1.4.3`（Vulkan ICD，api_version 1.4.0）
 
-**平台支持矩阵**（2026-12-19 真机验证）：
+**平台支持矩阵**（2026-12-26 更新；三端生产基线见各行）：
 
 | 平台 | slice | 状态 | 验证 |
 |---|---|---|---|
-| tvOS 真机 | `tvos-arm64` | ✅ 生产可用 | vidplay tv 在用，HDR10 直通已验证 |
-| iOS 真机 | `ios-arm64` | ✅ 已验证 | iPhone 15 Pro Max（A17 Pro）渲染测试全过 |
+| tvOS 真机 | `tvos-arm64` | ✅ 生产可用 | vidplay tv 在用，HDR10 直通已验证；Midplayer `1.9.17 (Build 374)` 验证非阻塞起播 + 弱网重连 |
+| iOS 真机 | `ios-arm64` | ✅ 已验证 | iPhone 15 Pro Max（A17 Pro）渲染测试全过；Midplayer `1.0.19 (Build 54)` 全量替换旧裸 C 播放层 + PiP |
 | iOS 模拟器 | `ios-arm64-simulator` | ✅ 已打包 | macOS 本机 MoltenVK |
 | tvOS 模拟器 | `tvos-arm64-simulator` | ✅ 已打包 | macOS 本机 MoltenVK |
-| macOS | `macos-arm64` | 未打包 | 需先跑 `build-deps.sh` 建 macOS host prefix |
+| macOS | `macos-arm64` | ✅ 已打包 | `wid` 传宿主 CAMetalLayer 嵌入（补丁 `0004`）；Midplayer `1.0.0 (Build 3)` Mac App Store 沙盒验证通过 |
 
 > iOS 与 tvOS 共用同一套 `apple-tv` gpu context / MoltenVK 渲染链，MPVCore Swift 包平台无关
 > （`Package.swift` platforms 含 iOS 15+）。iOS 与 tvOS 的差异只在 app 侧渲染视图的 HDR
@@ -245,6 +245,56 @@ iOS 26+ 要求 app 采用 Scene Lifecycle（UIApplicationSceneManifest），否�
 ### 5.8 User-Agent
 libmpv 在 iOS 上对 `http-header-fields` 里的 User-Agent 会返回 400。MPVCore 已自动处理：
 UA 走专用 `user-agent` option，其余 headers 走 `http-header-fields`（换行分隔）。
+
+### 5.9 macOS 嵌入渲染（wid + CAMetalLayer，补丁 0004）
+原版 mpv 的 `video/out/vulkan/context_mac.m`（`gpu-context=macvk`）在 macOS 上**总是创建独立的
+`MacCommon NSWindow`、忽略 `wid`**，导致 SwiftUI/AppKit 嵌入时「有声音无画面」或弹出双窗口。
+补丁 `0004`（`de5df70`）新增 `resolve_external_metal_layer(int64_t wid)`：宿主经
+`MPVConfiguration.windowID` 传入 `CAMetalLayer*`（或持有它的 `NSView*`）时，直接绑定为
+`VkMetalSurfaceCreateInfoEXT.pLayer`，跳过独立窗口创建。配套：
+- `external_layer` 模式下 `uninit/swap_buffers/get_vsync/check_visible/update_render_opts` 空指针保护；
+- `resize()`/`mac_vk_reconfig()` 直接读 `external_layer.drawableSize`（回退 `frame.size`）；
+- `mac_vk_control()` 的 `VOCTRL_CHECK_EVENTS` 检测 `drawableSize` 变化自动 `ra_vk_ctx_resize` +
+  上报 `VO_EVENT_RESIZE|VO_EVENT_EXPOSE`，窗口缩放/全屏切换实时响应。
+
+嵌入要点（Midplayer macOS `1.0.0` 实测）：`maximumDrawableCount = 3`；窗口进入/退出原生全屏
+（`willEnterFullScreen`/`willExitFullScreen` + 1.2s 兜底）及 live resize 期间**延迟 `drawableSize` 更新**，
+消除 MoltenVK swapchain 连续重建造成的全屏卡顿；退出原生全屏后触发 `ao-reload` 防 CoreAudio 静默。
+已通过 Mac App Store 严格沙盒（`com.apple.security.app-sandbox=true`）+ `codesign --verify --deep --strict`。
+
+### 5.10 三端统一弱网缓存与缓冲（MPV 配置层，不写盘）
+防闪存磨损与 Jetsam 内存暴涨，三端统一纯内存环形缓存 + 弱网断流重连：
+
+| 配置项 | 统一策略 |
+|---|---|
+| `cache-on-disk` | `no`（纯内存环形缓存） |
+| `demuxer-max-bytes`/`max-back-bytes` | iOS/tvOS `250MB`+`40MB`；macOS 动态分档（≤8GB 物理内存 `160MB`+`32MB`，>8GB `250MB`+`40MB`）；内存警告回落 `4MB` |
+| `cache-secs`/`demuxer-readahead-secs` | 放开至 `240s`（由字节上限兜底：4K 约 30–60s，1080p 约 3–6 分钟） |
+| `stream-lavf-o` | `reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=3,rw_timeout=15000000`（tvOS 放宽 `20000000`/`network-timeout=20` 兼容海外慢站） |
+| `cache-pause-wait` | `1.0s` + `demuxer-donate-buffer=yes` + `stream-buffer-size=2MB` |
+| 缓存进度显示 | 全端统一读相对前向缓存 `demuxer-cache-duration`（`bufferedAhead`），`bufferEnd = time + bufferedAhead`；防 iOS 绝对时间戳二次叠加 `time-pos` 的 2 倍虚假进度 |
+
+### 5.11 iOS PiP 低开销链路（screenshot-raw + SIMD + DisplayImmediately）
+`vo=gpu-next` + MoltenVK 无法直接对接 `AVPlayerLayer`，PiP 走 `AVSampleBufferDisplayLayer` +
+`AVPictureInPictureController`（Midplayer iOS `1.0.19` 落地）：
+- **内存安全**：`screenshotRaw` 返回持有裸指针的 `RawFrame` 前若先 `mpv_free_node_contents`，iPad 上
+  帧 >1MB 触发 `libmalloc` 立即 `vm_deallocate` → 点 PiP 必崩（SIGSEGV use-after-free）。解法是闭包
+  生命周期 `withScreenshotRaw(mpv:) { frame in ... }`，确保整帧拷贝完成后再释放 `mpv_node`；
+- **SIMD alpha 填充**：逐像素 Swift 循环（Debug 每帧 ~35ms）→ `Accelerate`
+  `vImageOverwriteChannelsWithScalar_ARGB8888(..., copyMask: 0x1)`（<0.2ms），同 stride 单次 `memcpy`；
+- **紧凑分辨率**：PiP 读回上限 iPhone `640×360`、iPad `854×480`（保持宽高比 + 偶数尺寸），
+  `vf=lavfi=[hwdownload,format=nv12,scale=W:H:flags=fast_bilinear]`，像素带宽降 ~65%；
+- **60Hz 去重**：`16ms` 周期先读 `time-pos`，仅在推进 ≥4ms 或 250ms 心跳到期才 `screenshot-raw`；
+- **离主线程直推**：高优先级串行 `displayQueue` 直接入队 + 每帧 `kCMSampleAttachmentKey_DisplayImmediately=true`，
+  消除 PTS 与 `CMTimebase` 微漂移导致的系统丢帧；
+- **退 PiP 防 1 帧卡顿**：`willStopPictureInPicture`（~250ms 缩回动画期间）提前卸载 `vf` 切回零拷贝
+  VideoToolbox→MoltenVK；`recoverInlineAfterPiP()` 用健康检查 `verifyAudioOutput(alwaysReload:false)` 替代无条件 `ao-reload`。
+
+### 5.12 tvOS 非阻塞起播（防遥控器冻结）
+旧实现在 `@MainActor` 同步 `loadFile(..., timeout: 20, waitForFileLoaded: true)`，海外站 TLS/HLS 首包慢时
+冻结主线程 20s 导致 Siri Remote `Menu` 无响应。改为 `loadFile(..., timeout: 0, waitForFileLoaded: false)`
+毫秒级返回，`250ms` `tick()` 非阻塞 `mpv_wait_event(handle, 0)` 消费 `FILE_LOADED`/`END_FILE`（区分 `ERROR`/`EOF`）/`SHUTDOWN`，
+配套 25s 墙钟起播看门狗 + 20s `networkTimeout`/`rw_timeout`。
 
 ---
 

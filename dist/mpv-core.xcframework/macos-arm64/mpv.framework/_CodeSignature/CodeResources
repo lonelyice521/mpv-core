@@ -36,6 +36,10 @@
 		<data>
 		MqhMlTd9YL7qN5PQFGhoKrXz8CQ=
 		</data>
+		<key>MoltenVK_icd.json</key>
+		<data>
+		F5Zo0Cyl92wDN2Jtrmg3O+RKKCg=
+		</data>
 		<key>libMoltenVK.1.4.3.dylib</key>
 		<data>
 		pg7hrhQsRZ1x0R6f0AtkSJy2hLo=
@@ -166,6 +170,13 @@
 			<key>hash2</key>
 			<data>
 			82gSdp4lxsmw9FP/8gZzaCNZxMPud74NRw5uL7ufKUg=
+			</data>
+		</dict>
+		<key>MoltenVK_icd.json</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			G7xf14y+xG9HY3t5E1BWuGj3tiru6Cf6peZCk4cRtAc=
 			</data>
 		</dict>
 		<key>libMoltenVK.1.4.3.dylib</key>

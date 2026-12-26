@@ -12,15 +12,16 @@
 
 | 平台 | 架构 | 状态 | 验证 |
 |------|------|------|------|
-| macOS | arm64 | ✅ | 本机渲染（MoltenVK） |
-| iOS 真机 | arm64 | ✅ | iPhone 15 Pro Max 真机渲染 + headless API 全过 |
-| tvOS 真机 | arm64 | ✅ | vidplay tv 生产在用，HDR10 直通已验证 |
+| macOS | arm64 | ✅ | 本机渲染（MoltenVK）；**已支持通过 `wid` 传入宿主 `CAMetalLayer`/`NSView` 嵌入渲染（`gpu-context=macvk`，补丁 `0004`）**，已在 Mac App Store 沙盒版 Midplayer `1.0.0`（Apple Silicon）验证通过 |
+| iOS 真机 | arm64 | ✅ | iPhone 15 Pro Max 真机渲染 + headless API 全过；已在 Midplayer `1.0.19` 全量替换旧裸 C 播放层，完成 iPhone & iPad 真机全屏自适应、弱网重连环形缓存、基于 `screenshot-raw` + SIMD `vImage` + `DisplayImmediately` 的低开销 30fps 画中画（PiP）验证 |
+| tvOS 真机 | arm64 | ✅ | vidplay tv 生产在用，HDR10 直通已验证；已在 Midplayer `1.9.17` 验证非阻塞起播（`waitForFileLoaded: false` + 宿主事件消费）与弱网断流重连 |
 | iOS 模拟器 | arm64 | ✅ | macOS 本机 MoltenVK |
 | tvOS 模拟器 | arm64 | ✅ | macOS 本机 MoltenVK |
 
 > 5 个 slice 全部自包含：依赖经 `install_name_tool` 改为 `@loader_path`/`@rpath`，无绝对路径、无系统外 dylib；
 > 每个 slice 内嵌全套依赖 dylib + `MoltenVK_icd.json`（Vulkan ICD manifest）。
 > 重建方式与逐平台坑见 [docs/MPVCORE_ARCHITECTURE.md](docs/MPVCORE_ARCHITECTURE.md)。
+> 三端生产验证基线（均通过真机实测并提交 App Store 审核）：iOS/iPadOS Midplayer `1.0.19 (Build 54)`、tvOS Midplayer `1.9.17 (Build 374)`、macOS Midplayer `1.0.0 (Build 3)`。
 
 ## 格式支持矩阵
 
@@ -360,9 +361,27 @@ config.windowID = Int64(bitPattern: UInt64(UInt(bitPattern:
 let player = try MPVPlayer(configuration: config)
 ```
 
-### macOS（NSView / CAMetalLayer）
+### macOS（NSView / CAMetalLayer 嵌入）
 
-类似，用 NSView 的 windowNumber 或 CAMetalLayer 指针。
+macOS 上用 `gpu-context=macvk`，把宿主 `CAMetalLayer`（或持有它的 `NSView`）指针经 `wid` 传入，
+mpv 直接渲染进宿主 layer，**不再创建独立 `MacCommon` 窗口**（补丁 `0004`，修复"有声音无画面/双窗口"）：
+
+```swift
+let metalLayer = CAMetalLayer()
+metalLayer.device = MTLCreateSystemDefaultDevice()
+metalLayer.pixelFormat = .bgra8Unorm
+metalLayer.frame = view.bounds
+view.layer?.addSublayer(metalLayer)
+
+var config = MPVConfiguration.macStandard   // gpu-context = macvk
+config.windowID = Int64(bitPattern: UInt64(UInt(bitPattern:
+    Unmanaged.passUnretained(metalLayer).toOpaque())))
+let player = try MPVPlayer(configuration: config)
+```
+
+> 嵌入要点（Midplayer macOS `1.0.0` 实测）：`maximumDrawableCount = 3`；窗口进入/退出原生全屏
+> 及 live resize 期间延迟 `drawableSize` 更新，消除 MoltenVK swapchain 连续重建造成的全屏卡顿；
+> 退出原生全屏后触发 `ao-reload` 防 CoreAudio 静默。
 
 ## 事件循环模式
 

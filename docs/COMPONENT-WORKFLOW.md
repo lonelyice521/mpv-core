@@ -205,12 +205,13 @@ player.play()
 
 | 组件 | fork | 分支 | 内容 | 定制？ |
 |------|------|------|------|--------|
-| mpv | `lonelyice521/mpv` | `apple-tv` | 3 个 Apple 平台 patch + 基线 9880c3f | **是** |
+| mpv | `lonelyice521/mpv` | `apple-tv` | 4 个 Apple 平台 patch + 基线 9880c3f | **是** |
 | FFmpeg | `lonelyice521/FFmpeg` | `mpv-core` | pin 2a47545（LGPL 构建基线） | 否（纯 upstream） |
 | libdovi | `lonelyice521/dovi_tool` | `mpv-core` | pin 41dae64（libdovi 3.4.0） | 否（纯 upstream） |
 
-**mpv 的 3 个定制 commit**（丢了 iOS/tvOS 就渲染不出来）：
+**mpv 的 4 个定制 commit**（丢了 iOS/tvOS/macOS 就渲染不出来）：
 ```
+de5df70 feat(macvk): support external CAMetalLayer via wid for embedded macOS
 6bdad7e feat(apple-tv): HDR10 passthrough via preferred_csp display colour space
 c6d05b9 fix(apple-tv): detect host drawableSize changes in control(), trigger VO_EVENT_RESIZE
 d2bee03 feat(vulkan): add apple-tv rendering context for iOS/tvOS

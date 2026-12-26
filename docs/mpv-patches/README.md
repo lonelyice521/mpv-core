@@ -1,15 +1,15 @@
 # mpv Apple 平台定制 patch
 
-这 3 个 patch 是 mpv-core 对 upstream mpv 的定制（iOS/tvOS 渲染支持），
-**只存在于本地 deps/mpv 工作区**（deps/ 被 gitignore）。导出成 patch 入库防丢。
+这 4 个 patch 是 mpv-core 对 upstream mpv 的定制（iOS/tvOS/macOS 渲染支持），
+基线为 upstream mpv commit `9880c3f`（vo_gpu_next/context: swap OpenGL buffers through libplacebo）。
+已备份到 fork `lonelyice521/mpv` 的 `apple-tv` 分支（含全部 4 个 commit）。
 
-| patch | 作用 |
-|-------|------|
-| 0001 | feat(vulkan): apple-tv rendering context for iOS/tvOS（Vulkan VO 上下文） |
-| 0002 | fix(apple-tv): detect host drawableSize changes → VO_EVENT_RESIZE（旋转/黑屏修复） |
-| 0003 | feat(apple-tv): HDR10 passthrough via preferred_csp（HDR10 直通） |
-
-基线：upstream mpv commit `9880c3f`（vo_gpu_next/context: swap OpenGL buffers through libplacebo）。
+| patch | commit | 作用 |
+|-------|--------|------|
+| 0001 | `d2bee03` | feat(vulkan): apple-tv rendering context for iOS/tvOS（Vulkan VO 上下文） |
+| 0002 | `c6d05b9` | fix(apple-tv): detect host drawableSize changes → VO_EVENT_RESIZE（旋转/黑屏修复） |
+| 0003 | `6bdad7e` | feat(apple-tv): HDR10 passthrough via preferred_csp（HDR10 直通） |
+| 0004 | `de5df70` | feat(macvk): support external CAMetalLayer via wid（macOS 嵌入渲染，修复有声音无画面/双窗口） |
 
 ## 升级 mpv 时怎么用
 ```bash
@@ -21,7 +21,7 @@ git am ../../docs/mpv-patches/000*.patch   # 重新应用定制
 
 ## 更稳妥：fork 已建好
 
-fork `github.com/lonelyice521/mpv` 的 `apple-tv` 分支已含全部 3 个定制 commit（基线 9880c3f）。
+fork `github.com/lonelyice521/mpv` 的 `apple-tv` 分支已含全部 4 个定制 commit（基线 9880c3f）。
 升级时从该分支 rebase，而不是 am：
 ```bash
 cd deps/mpv
