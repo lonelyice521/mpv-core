@@ -24,11 +24,21 @@ mpv-core/
 └── docs/            # 本文档 + 集成指南 + 测试报告 + SBOM
 ```
 
-**当前版本基线**（2026-12-19）：
+**当前版本基线**（2026-12-26，v0.1.2）：
 - mpv `0.42.0-UNKNOWN`（libmpv 2）
 - FFmpeg `9.1.git`（libavcodec 63.31.100）
 - libplacebo `v7.419.0`（API v419）
 - MoltenVK `1.4.3`（Vulkan ICD，api_version 1.4.0）
+
+**mpv 定制补丁清单**（基线 upstream `9880c3f`，全部备份在 fork `lonelyice521/mpv@apple-tv`，
+patch 文件在 [`docs/mpv-patches/`](mpv-patches/)，详见 [`COMPONENT-WORKFLOW.md`](COMPONENT-WORKFLOW.md) §5）：
+
+| patch | commit | 文件 | 作用 |
+|---|---|---|---|
+| 0001 | `d2bee03` | `video/out/vulkan/context_apple_tv.m` | apple-tv Vulkan VO context（iOS/tvOS 渲染） |
+| 0002 | `c6d05b9` | `video/out/vulkan/context_apple_tv.m` | 检测宿主 drawableSize 变化 → VO_EVENT_RESIZE（旋转/黑屏修复） |
+| 0003 | `6bdad7e` | `video/out/vulkan/context_apple_tv.m` | HDR10 直通（preferred_csp 协商，§5.4） |
+| 0004 | `de5df70` | `video/out/vulkan/context_mac.m` | macvk 支持外部 CAMetalLayer via wid（macOS 嵌入，§5.9） |
 
 **平台支持矩阵**（2026-12-26 更新；三端生产基线见各行）：
 
